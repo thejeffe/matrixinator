@@ -1120,10 +1120,9 @@ static void holidayMarkers(uint16_t *buf, int face) {
 }
 
 // ---------- the Advent calendar ----------
-// 24 doors in a fixed shuffled order. In December, doors up to today are open (today's glows); after the 24th
+// 24 doors in order, 1 to 24 (left to right, top to bottom). In December, doors up to today are open (today's glows); after the 24th
 // they're all open; the rest of the year they're all shut. The banner at the top: the time (drawn by drawHands)
 // and the countdown.
-static const int ADVENT_ORDER[24] = {13, 5, 21, 9, 1, 17, 22, 10, 3, 15, 24, 7, 6, 19, 12, 23, 2, 16, 18, 4, 14, 8, 20, 11};
 // What's behind each door (1..24): all different; the star on Christmas Eve, the tree the day before.
 static const int DOOR_ICON[25] = {0, 5, 9, 4, 14, 2, 11, 16, 3, 13, 17, 6, 20, 8, 22, 10, 19, 12, 18, 21, 23, 7, 15, 1, 0};
 static void adventIcon(uint16_t *buf, int kind, float x, float y) {
@@ -1459,7 +1458,7 @@ static void advent(uint16_t *buf, const Dial &d) {
   const float x0 = 20, y0 = 128, gw = 440, gh = 334, gap = 8;
   const float dw = (gw - 5 * gap) / 6, dh = (gh - 3 * gap) / 4;
   for (int i = 0; i < 24; i++) {
-    int n = ADVENT_ORDER[i];
+    int n = i + 1;
     float cx = x0 + (i % 6) * (dw + gap) + dw / 2, cy = y0 + (i / 6) * (dh + gap) + dh / 2;
     C3 col = doors[i % 3];
     C3 ink = i % 3 == 1 ? C3{150, 24, 34} : C3{244, 214, 120};
