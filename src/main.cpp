@@ -47,6 +47,7 @@ struct Settings {
   // clock
   int mode = 1;             // 0 = Auto (dark when nothing's sent), 1 = Auto (with clock), 2 = Clock only
   int face = 0;
+  bool autoFace = true;     // holiday faces by themselves: 2 weeks before each holiday (clk::holidayFaceOn)
   bool secs = true, moon = true;
   int clkOn = 5 * 60, clkOff = 22 * 60 + 30;   // shown from 5:00 to 22:30 (minutes after midnight)
   int clkBri = 200;
@@ -87,6 +88,7 @@ static void loadSettings() {
   S.blMin = constrain(prefs.getInt("blmin", 70), 0, 255);
   S.mode = constrain(prefs.getInt("mode", 1), 0, 2);
   S.face = constrain(prefs.getInt("face", 0), 0, clk::FACE_COUNT - 1);
+  S.autoFace = prefs.getBool("autof", true);
   S.secs = prefs.getBool("secs", true);
   S.moon = prefs.getBool("moon", true);
   S.clkOn = constrain(prefs.getInt("con", 5 * 60), 0, 1439);
@@ -115,19 +117,24 @@ static void loadSettings() {
     oldOf[15] = 9;
     oldOf[16] = 10;
   }
+  if (prefs.getInt("fv", 1) < 3) {                // v3: 12 Days added before the digital faces, which move up one
+    if (S.face >= 14) S.face++;
+    for (int f = clk::FACE_COUNT - 1; f >= 15; f--) oldOf[f] = oldOf[f - 1];
+    oldOf[14] = 14;
+  }
   for (int f = 0; f < clk::FACE_COUNT; f++) {   // digital faces: colour, glow, unlit level
     if (!clk::defaultDigitColor(f)) continue;
     String k = String(oldOf[f]);
     clk::setDigitColor(f, prefs.getUInt(("dc" + k).c_str(), clk::defaultDigitColor(f)));
     clk::setDigitLevels(f, prefs.getInt(("dg" + k).c_str(), 100), prefs.getInt(("du" + k).c_str(), 100));
   }
-  bool migrate = prefs.getInt("fv", 1) < 2;
+  bool migrate = prefs.getInt("fv", 1) < 3;
   prefs.end();
   if (migrate) saveSettings();
 }
 static void saveSettings() {
   prefs.begin("mx", false);
-  prefs.putInt("fv", 2);
+  prefs.putInt("fv", 3);
   prefs.putString("ssid", S.ssid);
   prefs.putString("pass", S.pass);
   prefs.putString("name", S.name);
@@ -140,6 +147,7 @@ static void saveSettings() {
   prefs.putInt("blmin", S.blMin);
   prefs.putInt("mode", S.mode);
   prefs.putInt("face", S.face);
+  prefs.putBool("autof", S.autoFace);
   prefs.putBool("secs", S.secs);
   prefs.putBool("moon", S.moon);
   prefs.putInt("con", S.clkOn);
@@ -1072,6 +1080,12 @@ static void drawChime(uint32_t now, uint32_t rgb, bool fresh) {
     });
   }
 }
+// The face to show on a day: the chosen one, or a holiday's face around the holiday (when that's switched on).
+static int faceOn(const tm &t) {
+  if (!S.autoFace || t.tm_year < 120) return S.face;          // (no clock time yet: the chosen face)
+  int f = clk::holidayFaceOn(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+  return f >= 0 ? f : S.face;
+}
 static int clockTest = 0;                    // asked from the settings page: 1 flip, 2..5 chime at :15 :30 :45 :00
 
 // draw = false: only get the dial ready (drawn by its task in the background), nothing on the screen yet
@@ -1081,10 +1095,11 @@ static void clockTick(bool draw = true) {
   tm t;
   localtime_r(&now, &t);
   String key;
-  clk::Dial d = makeDial(now, t, S.face, &key);
+  const int faceToday = faceOn(t);
+  clk::Dial d = makeDial(now, t, faceToday, &key);
   // Faces with digits have the minute drawn into the dial (it's slow), so the dial changes every minute; from
   // :45 the next minute's is drawn ahead, and swapped in when the minute turns.
-  const bool ml = clk::faceHasMinuteLayer(S.face);
+  const bool ml = clk::faceHasMinuteLayer(faceToday);
   if (ml) key += "|" + hhmm(t.tm_hour * 60 + t.tm_min);
   String nextKey;
   clk::Dial dn;
@@ -1092,7 +1107,7 @@ static void clockTick(bool draw = true) {
   if (ml && t.tm_sec >= 45) {
     time_t nx = now + 60;
     localtime_r(&nx, &tn);
-    dn = makeDial(nx, tn, S.face, &nextKey);
+    dn = makeDial(nx, tn, faceOn(tn), &nextKey);
     nextKey += "|" + hhmm(tn.tm_hour * 60 + tn.tm_min);
   }
   if (dialReady) {
@@ -1131,7 +1146,7 @@ static void clockTick(bool draw = true) {
     chimedAt = qm;
     if (t.tm_min == 0 || S.chimes == 2) chimeNow(t.tm_min, t.tm_hour);
   }
-  if (clockTest && face == S.face) {                   // a test from the settings page
+  if (clockTest && face == faceToday) {                   // a test from the settings page
     if (clockTest == 1 && clk::isFlip(face) && flipOld && flipAlt && baseBuf && !demoStage) {
       // flip to another time (an hour and a minute on: both cards change), hold it, flip back
       memcpy(flipOld, dialBuf, (size_t)TFT_W * TFT_H * 2);
@@ -1861,6 +1876,13 @@ static void fillClock(JsonObject c) {
   c["mode"] = MODES[S.mode];
   c["face"] = clk::faceName(S.face);
   c["faceIndex"] = S.face;
+  c["autoFaces"] = S.autoFace;                         // holiday faces by themselves
+  {
+    time_t now = time(nullptr);
+    tm t;
+    localtime_r(&now, &t);
+    c["faceNow"] = clk::faceName(faceOn(t));           // what's on the screen today
+  }
   if (clk::defaultDigitColor(S.face)) {
     char hex[8];
     snprintf(hex, sizeof hex, "#%06lx", (unsigned long)clk::digitColor(S.face));
@@ -2043,6 +2065,10 @@ static void handleRoot() {
   }
   h += "</optgroup></select></label>"
        "<p class=note>The holiday faces count down to their day in the window under 12.</p>"
+       "<label><input type=checkbox name=autof " + String(S.autoFace ? "checked" : "") + "> Holiday faces by themselves</label>"
+       "<p class=note>Each holiday's face from 2 weeks before it to the day, then back to the face above. When two "
+       "overlap, the later one starts the day after the earlier holiday. Christmas Dec 11-25, 12 Days Dec 26 to "
+       "Jan 5, New Year on New Year's Eve and Day.</p>"
        "<img id=pv alt='Clock preview' src='/api/clock.jpg?v=" + String(VERSION) + "&face=" + String(S.face) +
        "' onload=\"this.style.opacity=1\" onerror=\"this.style.opacity=1\""
        " style='width:100%;max-width:320px;aspect-ratio:1;display:block;margin:6px auto;border-radius:10px;background:#000;transition:opacity .2s'>"
@@ -2210,6 +2236,7 @@ static void handleSettings() {
       if (c.length() == 6) clk::setDigitColor(f, strtoul(c.c_str(), nullptr, 16));
       clk::setDigitLevels(f, web.arg("dg" + String(f)).toInt(), web.arg("du" + String(f)).toInt());
     }
+    S.autoFace = web.hasArg("autof");
     S.secs = web.hasArg("secs");
     S.moon = web.hasArg("moon");
     S.clkOn = parseHhmm(web.arg("con"), S.clkOn);
@@ -2395,6 +2422,7 @@ static void setupWeb() {
       int pv = web.hasArg("preview") ? web.arg("preview").toInt() : (in["preview"] | 0);
       bool save = false;
       if (in["face"].is<int>()) { S.face = constrain(in["face"].as<int>(), 0, clk::FACE_COUNT - 1); save = true; }
+      if (in["autoFaces"].is<bool>()) { S.autoFace = in["autoFaces"].as<bool>(); save = true; }
       if (in["mode"].is<int>()) { S.mode = constrain(in["mode"].as<int>(), 0, 2); save = true; }
       if (in["boot"].is<int>()) { S.bootSecs = constrain(in["boot"].as<int>(), 0, 120); save = true; }   // the power-on logo's seconds
       if (clk::defaultDigitColor(S.face)) {           // the digital face's colour: "#rrggbb", glow %, unlit %

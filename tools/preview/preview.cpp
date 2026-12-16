@@ -46,6 +46,7 @@ int main(int argc, char **argv) {
         int h = clk::holidayOf(f) - 1;
         d.month = md[h][0]; d.mday = md[h][1];
       }
+      if (v == 0 && !strcmp(clk::faceName(f), "12 Days")) { d.year = 2027; d.month = 1; d.mday = 3; d.daysToXmas = 356; }   // the tenth day
       if (v == 0) { strcpy(d.inHum, "55"); strcpy(d.outHum, "74"); strcpy(d.pres, f == 1 ? "29.03 INHG" : "983 HPA"); strcpy(d.presWord, f == 1 ? "CHANGE" : "FAIR"); d.presTrend = f % 3 - 1; }
       auto t0 = std::chrono::steady_clock::now();
       clk::renderDial(dial.data(), d);

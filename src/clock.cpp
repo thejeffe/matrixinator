@@ -14,7 +14,7 @@ namespace clk {
 static const float CX = W / 2.0f, CY = H / 2.0f;
 // The faces, in the order the settings page lists them.
 enum { F_GATSBY, F_SKYLINE, F_IVORY, F_MIDNIGHT, F_GRANDFATHER,
-       F_NEWYEAR, F_VALENTINE, F_PATRICK, F_EASTER, F_JULY4, F_HALLOWEEN, F_THANKS, F_CHRISTMAS, F_ADVENT,
+       F_NEWYEAR, F_VALENTINE, F_PATRICK, F_EASTER, F_JULY4, F_HALLOWEEN, F_THANKS, F_CHRISTMAS, F_ADVENT, F_TWELVE,
        F_LED, F_NIXIE, F_FLIP };
 static_assert(F_FLIP + 1 == FACE_COUNT, "clock.h FACE_COUNT");
 static void (*yieldFn)() = nullptr;
@@ -407,6 +407,9 @@ static const Theme THEMES[FACE_COUNT] = {
     // Advent: red, 24 doors, the time as digits
     {{244, 214, 120}, {250, 236, 210}, {60, 10, 14}, {222, 182, 92}, {250, 245, 220}, {40, 20, 20},
      {244, 214, 120}, {60, 10, 14}, {244, 214, 120}, {244, 214, 120}, {60, 10, 14}},
+    // 12 Days of Christmas: evergreen, the day's gifts, the time as digits
+    {{244, 204, 96}, {250, 236, 210}, {10, 44, 24}, {222, 182, 92}, {250, 245, 220}, {20, 50, 35},
+     {244, 204, 96}, {10, 44, 24}, {244, 204, 96}, {244, 204, 96}, {10, 44, 24}},
     // Digital, Nixie, Flip (only the moon colours are used)
     {{116, 236, 214}, {60, 140, 130}, {0, 0, 0}, {0, 0, 0}, {160, 255, 236}, {10, 34, 32}, {}, {}, {}, {}, {}},
     {{255, 164, 96}, {170, 110, 70}, {0, 0, 0}, {0, 0, 0}, {255, 190, 120}, {50, 32, 24}, {}, {}, {}, {}, {}},
@@ -539,6 +542,14 @@ static void background(uint16_t *buf, int face) {
         case F_ADVENT: {  // Advent: red with a gold frame
           float ex = fabsf(dx) / 240, ey = fabsf(dy) / 240;
           c = mul({156, 22, 32}, 1.0f - 0.3f * (ex * ex + ey * ey));
+          float edge = fminf(fminf(x + 0.5f, W - x - 0.5f), fminf(y + 0.5f, H - y - 0.5f));
+          c = mix(c, {222, 182, 92}, band(edge, 5, 8));
+          c = mix(c, {222, 182, 92}, band(edge, 10, 11));
+          break;
+        }
+        case F_TWELVE: {  // 12 Days: evergreen with a gold frame
+          float ex = fabsf(dx) / 240, ey = fabsf(dy) / 240;
+          c = mul({18, 84, 46}, 1.0f - 0.32f * (ex * ex + ey * ey));
           float edge = fminf(fminf(x + 0.5f, W - x - 0.5f), fminf(y + 0.5f, H - y - 0.5f));
           c = mix(c, {222, 182, 92}, band(edge, 5, 8));
           c = mix(c, {222, 182, 92}, band(edge, 10, 11));
@@ -718,7 +729,7 @@ int holidayOf(int f) {
     case F_JULY4: return H_JULY4;
     case F_HALLOWEEN: return H_HALLOWEEN;
     case F_THANKS: return H_THANKS;
-    case F_CHRISTMAS: case F_ADVENT: return H_XMAS;
+    case F_CHRISTMAS: case F_ADVENT: case F_TWELVE: return H_XMAS;
     default: return H_NONE;
   }
 }
@@ -733,10 +744,11 @@ static void holidayDate(int h, int y, int &m, int &d) {
     case H_NEWYEAR: m = 1; d = 1; break;
     case H_VALENTINE: m = 2; d = 14; break;
     case H_PATRICK: m = 3; d = 17; break;
-    case H_EASTER: {                                   // the anonymous Gregorian computus
-      int a = y % 19, b = y / 100, c = y % 100, e = (19 * a + b - b / 4 - (b - (8 * b + 13) / 25) + 15) % 30;
-      int l = (32 + 2 * (b % 4) + 2 * (c / 4) - e - c % 4) % 7, k = (a + 11 * e + 19 * l) / 433;
-      m = (e + l - 7 * k + 90) / 25; d = (e + l - 7 * k + 33 * m + 19) % 32;
+    case H_EASTER: {                                   // the anonymous Gregorian computus (Meeus/Jones/Butcher)
+      int a = y % 19, b = y / 100, c = y % 100, f = (b + 8) / 25, g = (b - f + 1) / 3;
+      int hh = (19 * a + b - b / 4 - g + 15) % 30, l = (32 + 2 * (b % 4) + 2 * (c / 4) - hh - c % 4) % 7;
+      int k = (a + 11 * hh + 22 * l) / 451;
+      m = (hh + l - 7 * k + 114) / 31; d = (hh + l - 7 * k + 114) % 31 + 1;
       break;
     }
     case H_JULY4: m = 7; d = 4; break;
@@ -758,6 +770,26 @@ int daysToHoliday(const Dial &d, int h) {
     holidayDate(h, y, m, dd);
     long t = dayNumber(y, m, dd);
     if (t >= today) return (int)(t - today);
+  }
+  return -1;
+}
+// Automatic holiday faces: each holiday's face from 2 weeks before it to the day itself; when two would overlap,
+// the later one starts the day after the earlier holiday. Christmas time runs Christmas (Dec 11-25), then the 12 Days
+// (Dec 26 - Jan 5), with New Year on New Year's Eve and Day.
+int holidayFaceOn(int year, int month, int mday) {
+  if (month < 1 || month > 12 || mday < 1) return -1;
+  if ((month == 12 && mday >= 26) || (month == 1 && mday <= 5))
+    return (month == 12 && mday == 31) || (month == 1 && mday == 1) ? F_NEWYEAR : F_TWELVE;
+  static const int ORDER[7][2] = {{H_VALENTINE, F_VALENTINE}, {H_PATRICK, F_PATRICK}, {H_EASTER, F_EASTER},
+                                  {H_JULY4, F_JULY4}, {H_HALLOWEEN, F_HALLOWEEN}, {H_THANKS, F_THANKS},
+                                  {H_XMAS, F_CHRISTMAS}};
+  long today = dayNumber(year, month, mday), prev = dayNumber(year, 1, 5);   // the 12 Days end on Jan 5
+  for (auto &h : ORDER) {
+    int m, d;
+    holidayDate(h[0], year, m, d);
+    long day = dayNumber(year, m, d), start = day - 14 > prev + 1 ? day - 14 : prev + 1;
+    if (today >= start && today <= day) return h[1];
+    prev = day;
   }
   return -1;
 }
@@ -1489,6 +1521,318 @@ static void advent(uint16_t *buf, const Dial &d) {
   }
 }
 
+// ---------- the 12 Days of Christmas ----------
+// The song's twelve days, Christmas Day (a partridge in a pear tree) to January 5 (12 drummers drumming). It builds
+// like the song: each day adds its gift to the ones before, each drawn once with its count, today's glowing; a row
+// of the 12 days along the bottom. The rest of the year: all 12, and a countdown to Christmas. The banner: the time
+// (drawn by drawHands) and which day it is.
+struct IF {                                   // icon frame: about -22..22 units each way, m = -1 faces left
+  float x, y, k, m;
+  float X(float u) const { return x + u * k * m; }
+  float Y(float v) const { return y + v * k; }
+};
+static void iEll(Shape &s, const IF &f, float u, float v, float rx, float ry, float rot = 0) { s.ell(f.X(u), f.Y(v), rx * f.k, ry * f.k, rot * f.m); }
+static void iDisc(Shape &s, const IF &f, float u, float v, float r) { s.disc(f.X(u), f.Y(v), r * f.k); }
+static void iSeg(Shape &s, const IF &f, float u0, float v0, float u1, float v1, float r) { s.seg(f.X(u0), f.Y(v0), f.X(u1), f.Y(v1), r * f.k); }
+static void iBox(Shape &s, const IF &f, float u, float v, float hx, float hy, float rr) { s.box(f.X(u), f.Y(v), hx * f.k, hy * f.k, rr * f.k); }
+static void iPoly(Shape &s, const IF &f, std::initializer_list<float> uv) {
+  float px[8], py[8];
+  int n = 0;
+  for (auto it = uv.begin(); it != uv.end() && n < 8; it += 2, n++) { px[n] = f.X(*it); py[n] = f.Y(*(it + 1)); }
+  s.poly(px, py, n);
+}
+// A bird side on, facing right: body, wing, head, beak, eye.
+static void bird(uint16_t *buf, const IF &f, C3 body, C3 wing, C3 head, C3 beak) {
+  Shape b, w, h, k, e;
+  iEll(b, f, 0, 4, 13, 9, -0.15f);
+  iPoly(b, f, {-10, 0, -22, -5, -20, 6, -8, 8});            // tail
+  iDisc(h, f, 11, -6, 6.5f);
+  iEll(w, f, -2, 3, 8.5f, 5, -0.3f);
+  iPoly(k, f, {16, -8.5f, 23, -6, 16, -3.5f});
+  iDisc(e, f, 13, -7.5f, 1.3f);
+  fill(buf, b, {0, 0, 0}, 0.3f, 0, 3, 1.5f, 2);
+  fill(buf, b, body);
+  fill(buf, h, head);
+  fill(buf, w, wing);
+  fill(buf, k, beak);
+  fill(buf, e, {20, 16, 14});
+}
+// A person, front on: legs, body (drawn by the caller between), head with hair.
+static void personHead(uint16_t *buf, const IF &f, C3 hair) {
+  Shape h, hr;
+  iDisc(hr, f, 0, -17.5f, 5.8f);
+  iDisc(h, f, 0, -16, 5);
+  fill(buf, hr, hair);
+  fill(buf, h, {240, 200, 162});
+}
+static void personLegs(uint16_t *buf, const IF &f, C3 c, float spread = 3) {
+  Shape l;
+  iSeg(l, f, -spread, 10, -spread - 1, 21, 1.9f);
+  iSeg(l, f, spread, 10, spread + 1, 21, 1.9f);
+  fill(buf, l, c);
+}
+static const C3 GIFT_GOLD = {244, 204, 96}, SKIN = {240, 200, 162};
+static void twelveIcon(uint16_t *buf, int day, float x, float y, float k) {
+  IF f{x, y, k, 1};
+  Shape a, b, c, d;
+  switch (day) {
+    case 1: {  // a partridge in a pear tree
+      iBox(a, f, 0, 15, 3, 8, 1.5f);
+      iEll(b, f, 0, -4, 19, 15);
+      iEll(b, f, -9, 4, 10, 8);
+      iEll(b, f, 9, 4, 10, 8);
+      for (float p : {-12.f, -4.f, 11.f}) {
+        iEll(c, f, p, p < 0 ? (p < -8 ? 2 : -13) : -6, 2.6f, 3.4f);
+        iDisc(c, f, p, (p < 0 ? (p < -8 ? 2 : -13) : -6) - 2.8f, 1.9f);
+      }
+      fill(buf, a, {110, 70, 40});
+      fill(buf, b, {0, 0, 0}, 0.3f, 0, 3, 1.5f, 2);
+      fill(buf, b, {54, 140, 66});
+      fill(buf, c, {214, 210, 80});
+      bird(buf, IF{f.X(1), f.Y(4), k * 0.5f, 1}, {150, 116, 84}, {116, 86, 60}, {176, 92, 56}, {90, 70, 50});
+      break;
+    }
+    case 2:  // two turtle doves
+      bird(buf, IF{f.X(-9), f.Y(5), k * 0.62f, 1}, {204, 196, 214}, {150, 140, 170}, {214, 206, 222}, {230, 140, 150});
+      bird(buf, IF{f.X(9), f.Y(-5), k * 0.62f, -1}, {204, 196, 214}, {150, 140, 170}, {214, 206, 222}, {230, 140, 150});
+      break;
+    case 3: {  // a French hen: red comb and wattle
+      bird(buf, f, {170, 96, 50}, {120, 64, 30}, {184, 110, 60}, {244, 196, 60});
+      iDisc(a, f, 9, -13, 2.4f); iDisc(a, f, 12, -14, 2.6f); iDisc(a, f, 15, -12.5f, 2.2f);
+      iEll(a, f, 15, -1, 1.8f, 3);
+      personLegs(buf, IF{f.X(0), f.Y(-2), k, 1}, {244, 196, 60}, 3);
+      fill(buf, a, {214, 34, 44});
+      break;
+    }
+    case 4: {  // a calling bird, singing
+      bird(buf, f, {44, 70, 150}, {26, 40, 96}, {54, 84, 170}, {244, 196, 60});
+      iPoly(b, f, {16, -5, 22, -1, 16, -3});                    // the open beak
+      iDisc(c, f, 19, -18, 2.2f); iSeg(c, f, 21, -18, 21, -27, 0.8f); iSeg(c, f, 21, -27, 25, -24, 0.8f);   // a note
+      fill(buf, b, {244, 196, 60});
+      fill(buf, c, {250, 240, 220});
+      break;
+    }
+    case 5: {  // a gold ring with a stone
+      for (int i = 0; i < 24; i++) {
+        float a0 = i * PI2 / 24, a1 = (i + 1) * PI2 / 24;
+        iSeg(a, f, 13 * sinf(a0), 5 - 13 * cosf(a0), 13 * sinf(a1), 5 - 13 * cosf(a1), 2.8f);
+      }
+      iPoly(b, f, {-5, -10, 5, -10, 0, -3});
+      iPoly(b, f, {-5, -10, -3, -14, 3, -14, 5, -10});
+      fill(buf, a, {0, 0, 0}, 0.3f, 0, 3, 1.5f, 2);
+      fill(buf, a, GIFT_GOLD);
+      for (int i = 0; i < 6; i++) {                             // a shine at the top left
+        float a0 = 4.4f + i * 0.12f;
+        iSeg(c, f, 13 * sinf(a0), 5 - 13 * cosf(a0), 13 * sinf(a0 + 0.12f), 5 - 13 * cosf(a0 + 0.12f), 0.9f);
+      }
+      fill(buf, c, {255, 244, 200});
+      fill(buf, b, {200, 230, 255});
+      break;
+    }
+    case 6: {  // a goose and her egg
+      iEll(a, f, -2, 6, 13, 8.5f, -0.1f);
+      iPoly(a, f, {-12, 2, -21, -2, -18, 8});
+      iSeg(a, f, 8, 2, 12, -12, 3.6f);
+      iDisc(a, f, 13, -14, 5);
+      iEll(b, f, -4, 5, 8, 4.5f, -0.25f);
+      iPoly(c, f, {17, -16, 23, -13, 17, -11});
+      iDisc(d, f, 15, -15.5f, 1.2f);
+      Shape egg;
+      iEll(egg, f, -13, 15, 5, 6.5f);
+      fill(buf, a, {0, 0, 0}, 0.3f, 0, 3, 1.5f, 2);
+      fill(buf, a, {244, 244, 238});
+      fill(buf, b, {206, 206, 200});
+      fill(buf, c, {240, 140, 40});
+      fill(buf, d, {20, 16, 14});
+      fill(buf, egg, {250, 236, 200});
+      break;
+    }
+    case 7: {  // a swan on the water
+      iEll(a, f, -2, 7, 15, 7.5f);
+      iPoly(a, f, {-14, 5, -21, -3, -12, 1});
+      iSeg(a, f, 9, 3, 12, -6, 2.6f); iSeg(a, f, 12, -6, 8, -14, 2.6f); iSeg(a, f, 8, -14, 12, -19, 2.4f);
+      iDisc(a, f, 13, -19, 3.6f);
+      iEll(b, f, -4, 5, 9, 4.5f, -0.2f);
+      iPoly(c, f, {15, -21, 21, -18, 15, -17});
+      iSeg(d, f, -21, 15, 21, 15, 1.3f); iSeg(d, f, -15, 19, 13, 19, 1.0f);
+      fill(buf, d, {110, 170, 230});
+      fill(buf, a, {0, 0, 0}, 0.3f, 0, 3, 1.5f, 2);
+      fill(buf, a, {248, 248, 246});
+      fill(buf, b, {214, 218, 226});
+      fill(buf, c, {240, 120, 40});
+      break;
+    }
+    case 8: {  // a maid with her milk pail
+      personLegs(buf, f, {60, 40, 30});
+      iPoly(a, f, {-4, -11, 4, -11, 11, 13, -11, 13});
+      iBox(b, f, 0, 3, 4, 9, 1.5f);
+      iSeg(c, f, 4, -7, 12, 3, 1.5f);
+      fill(buf, a, {70, 110, 184});
+      fill(buf, b, {244, 244, 240});
+      fill(buf, c, SKIN);
+      personHead(buf, f, {150, 96, 50});
+      Shape bon, pail, hd;
+      iEll(bon, f, 0, -21, 6.5f, 2.6f);
+      iPoly(pail, f, {9, 7, 19, 7, 18, 19, 10, 19});
+      iSeg(hd, f, 9, 7, 14, 1, 0.8f); iSeg(hd, f, 14, 1, 19, 7, 0.8f);
+      iEll(d, f, 14, 7.5f, 4.6f, 1.2f);
+      fill(buf, bon, {250, 250, 246});
+      fill(buf, hd, {150, 156, 168});
+      fill(buf, pail, {176, 182, 194});
+      fill(buf, d, {252, 252, 250});
+      break;
+    }
+    case 9: {  // a lady dancing, arms up, skirt flying
+      personLegs(buf, f, SKIN, 2.5f);
+      iPoly(a, f, {-3, -11, 3, -11, 16, 11, 4, 14, -4, 14, -16, 11});
+      iSeg(b, f, -3, -9, -13, -19, 1.5f); iSeg(b, f, 3, -9, 13, -19, 1.5f);
+      fill(buf, b, SKIN);
+      fill(buf, a, {0, 0, 0}, 0.25f, 0, 3, 1.5f, 2);
+      fill(buf, a, {222, 86, 150});
+      iSeg(c, f, -14, 10, 14, 10, 0.9f);
+      fill(buf, c, {255, 200, 226});
+      personHead(buf, f, {70, 40, 24});
+      break;
+    }
+    case 10: {  // a lord leaping, crown on
+      iSeg(a, f, 0, 6, -15, 13, 2); iSeg(a, f, 0, 6, 10, 9, 2); iSeg(a, f, 10, 9, 13, 19, 2);
+      fill(buf, a, {40, 34, 60});
+      iBox(b, f, 0, -3, 6, 9, 2.5f);
+      iPoly(b, f, {-6, 2, 6, 2, 8, 8, -8, 8});
+      iSeg(c, f, -5, -9, -16, -15, 1.5f); iSeg(c, f, 5, -9, 16, -4, 1.5f);
+      fill(buf, c, {190, 30, 40});
+      fill(buf, b, {190, 30, 40});
+      iSeg(d, f, 0, -12, 0, 6, 1.2f);
+      fill(buf, d, GIFT_GOLD);
+      personHead(buf, f, {110, 70, 40});
+      Shape cr;
+      iPoly(cr, f, {-5, -20, 5, -20, 6, -27, 2.5f, -23.5f, 0, -28, -2.5f, -23.5f, -6, -27});
+      fill(buf, cr, GIFT_GOLD);
+      break;
+    }
+    case 11: {  // a piper: tartan kilt, the bag under one arm, drones up over the shoulder
+      personLegs(buf, f, {236, 232, 224});
+      iBox(a, f, 0, 7, 7.5f, 5, 1);
+      iBox(b, f, 0, -4, 5.5f, 7, 2);
+      fill(buf, b, {30, 40, 74});
+      fill(buf, a, {30, 110, 64});
+      for (float u : {-4.f, 0.f, 4.f}) iSeg(c, f, u, 3, u, 11, 0.5f);
+      iSeg(c, f, -7, 7, 7, 7, 0.5f);
+      fill(buf, c, {214, 40, 50});
+      personHead(buf, f, {170, 80, 40});
+      Shape bag, pipes;
+      iEll(bag, f, 9, -3, 6, 5, 0.4f);
+      iSeg(pipes, f, 9, -7, 14, -24, 1); iSeg(pipes, f, 11, -6, 19, -20, 1); iSeg(pipes, f, 7, -7, 9, -25, 1);
+      iSeg(pipes, f, 3, -6, -3, 4, 0.9f);
+      fill(buf, pipes, {60, 40, 30});
+      fill(buf, bag, {170, 30, 44});
+      break;
+    }
+    default: {  // a drummer: tall hat, red coat, the drum in front
+      personLegs(buf, f, {240, 240, 236});
+      iBox(a, f, 0, -2, 6, 10, 2.5f);
+      fill(buf, a, {196, 32, 40});
+      personHead(buf, f, {60, 40, 30});
+      Shape hat, drum, top, zz, st;
+      iBox(hat, f, 0, -24, 5, 5.5f, 1.5f);
+      iBox(drum, f, 0, 10, 9, 6, 1.5f);
+      iEll(top, f, 0, 4, 9, 2.6f);
+      for (int i = 0; i < 4; i++) iSeg(zz, f, -9 + i * 4.5f, i % 2 ? 15 : 5, -4.5f + i * 4.5f, i % 2 ? 5 : 15, 0.6f);
+      iSeg(st, f, -11, -6, -2, 3, 0.8f); iSeg(st, f, 11, -6, 2, 3, 0.8f);
+      fill(buf, hat, {24, 22, 30});
+      fill(buf, drum, {40, 80, 170});
+      fill(buf, zz, GIFT_GOLD);
+      fill(buf, top, {240, 234, 220});
+      fill(buf, st, {200, 160, 100});
+      break;
+    }
+  }
+}
+// Which of the 12 days today is: 1 on Christmas Day ... 12 on January 5 (0 outside them).
+static int twelveDay(const Dial &d) {
+  if (d.month == 12 && d.mday >= 25) return d.mday - 24;
+  if (d.month == 1 && d.mday <= 5) return d.mday + 7;
+  return 0;
+}
+static void twelveDays(uint16_t *buf, const Dial &d) {
+  static const char *GIFT[13] = {"", "A PARTRIDGE IN A PEAR TREE", "2 TURTLE DOVES", "3 FRENCH HENS", "4 CALLING BIRDS",
+                                 "5 GOLDEN RINGS", "6 GEESE A-LAYING", "7 SWANS A-SWIMMING", "8 MAIDS A-MILKING",
+                                 "9 LADIES DANCING", "10 LORDS A-LEAPING", "11 PIPERS PIPING", "12 DRUMMERS DRUMMING"};
+  static const char *NTH[13] = {"", "FIRST", "SECOND", "THIRD", "FOURTH", "FIFTH", "SIXTH", "SEVENTH", "EIGHTH",
+                                "NINTH", "TENTH", "ELEVENTH", "TWELFTH"};
+  int day = twelveDay(d), toXmas = daysToHoliday(d, H_XMAS);
+  char line[48];
+  line[0] = 0;
+  if (day) snprintf(line, sizeof line, "ON THE %s DAY OF CHRISTMAS", NTH[day]);
+  else if (toXmas >= 0) {
+    char l1[24], l2[24];
+    xmasLines(toXmas, l1, l2, sizeof l1);
+    snprintf(line, sizeof line, "%s %s", l1, l2);
+  }
+  if (line[0]) {
+    Shapes t;
+    text(t, line, CX, 104, 14, 2.4f, 2.0f);
+    fillAll(buf, t, {250, 236, 210});
+  }
+  {
+    Shapes g;
+    text(g, day ? GIFT[day] : "THE 12 DAYS OF CHRISTMAS", CX, 134, 20, 3.0f, 2.0f);
+    fillAll(buf, g, {0, 0, 0}, 0.35f, 1, 3);
+    fillAll(buf, g, GIFT_GOLD);
+  }
+  // The gifts so far, as in the song: today's first (it glows), back to the partridge. Each once, with its count.
+  static const int COLS[13] = {4, 1, 2, 3, 2, 3, 3, 4, 4, 3, 5, 4, 4};
+  int n = day ? day : 12, cols = COLS[n], rows = (n + cols - 1) / cols;
+  const float ax = 20, ay = 152, aw = 440, ah = 270, gap = 6;
+  float cw = aw / cols, ch = ah / rows, k = fminf(fminf(cw, ch) / 56, 3.8f);
+  for (int i = 0; i < n; i++) {
+    int gift = n - i;
+    int r = i / cols, c = i % cols, inRow = r == rows - 1 ? n - r * cols : cols;
+    float x = ax + aw / 2 + (c - (inRow - 1) / 2.0f) * cw, y = ay + (r + 0.5f) * ch;
+    Shape tile;
+    tile.box(x, y, cw / 2 - gap / 2, ch / 2 - gap / 2, 8);
+    bool newest = day && gift == day;
+    if (newest) {                                               // today's: a glow, a gold edge, lighter inside
+      fill(buf, tile, {255, 214, 110}, 0.55f, 2, 9);
+      fill(buf, tile, GIFT_GOLD, 1, 2);
+      fill(buf, tile, {26, 104, 58});
+    } else fill(buf, tile, {6, 34, 18}, 0.45f);
+    twelveIcon(buf, gift, x, y + 2, k);
+    // the count, in a badge at the tile's top left
+    float br = fminf(fmaxf(fminf(cw, ch) * 0.11f, 10), 16), bx = x - cw / 2 + gap / 2 + br + 4, by = y - ch / 2 + gap / 2 + br + 4;
+    Shape badge, t;
+    badge.disc(bx, by, br);
+    char s[4];
+    snprintf(s, sizeof s, "%d", gift);
+    text(t, s, bx, by, br * 0.95f, br * 0.2f, 1.6f);
+    fill(buf, badge, {0, 0, 0}, 0.35f, 0, 3, 1, 1.5f);
+    fill(buf, badge, newest ? GIFT_GOLD : C3{214, 34, 44});
+    fill(buf, t, newest ? C3{90, 20, 24} : C3{252, 240, 220});
+  }
+  // the 12 days along the bottom: today lit, the days gone by filled, the ones to come as rings
+  for (int i = 0; i < 12; i++) {
+    int num = i + 1;
+    float x = 20 + (i + 0.5f) * (440 / 12.0f), y = 446;
+    Shape pip, t;
+    pip.disc(x, y, 14);
+    char s[4];
+    snprintf(s, sizeof s, "%d", num);
+    text(t, s, x, y, 12, 2.2f, 1.6f);
+    if (num == day) {
+      fill(buf, pip, {255, 214, 110}, 0.8f, 2, 8);
+      fill(buf, pip, GIFT_GOLD);
+      fill(buf, t, {90, 20, 24});
+    } else if (num < day) {
+      fill(buf, pip, {150, 120, 60});
+      fill(buf, t, {40, 30, 14});
+    } else {
+      fill(buf, pip, GIFT_GOLD);
+      fill(buf, pip, {14, 66, 38}, 1, -2);
+      fill(buf, t, {250, 236, 210});
+    }
+  }
+}
+
 static void markers(uint16_t *buf, int face, bool moon) {
   const float H12 = PI2 / 12, M60 = PI2 / 60;
   Shapes ticks, bars, nums;
@@ -1985,7 +2329,8 @@ static void digitalInfo(uint16_t *buf, int f, const Dial &d) {
 
 void baseKey(const Dial &d, char *out, int n) {
   int f = d.face < 0 || d.face >= FACE_COUNT ? 0 : d.face;
-  if (f == F_ADVENT) snprintf(out, n, "%d|%d/%d|%d", f, d.month, d.mday, daysToHoliday(d, H_XMAS));   // Advent: changes daily
+  if (f == F_ADVENT || f == F_TWELVE)                                               // Advent, 12 Days: change daily
+    snprintf(out, n, "%d|%d/%d|%d", f, d.month, d.mday, daysToHoliday(d, H_XMAS));
   else if (isDigital(f))                                                                       // its colours
     snprintf(out, n, "%d|%06lx|%d|%d", f, (unsigned long)digitColor(f), digitGlowPct(f), digitUnlitPct(f));
   else snprintf(out, n, "%d|%d", f, f == 3 ? (int)d.moon : 0);                   // Midnight's VI moves for the moon
@@ -1994,6 +2339,7 @@ void renderBase(uint16_t *buf, const Dial &d) {
   int f = d.face < 0 || d.face >= FACE_COUNT ? 0 : d.face;
   background(buf, f);
   if (f == F_ADVENT) advent(buf, d);                   // the Advent calendar fills the screen: no windows
+  else if (f == F_TWELVE) twelveDays(buf, d);           // so do the 12 Days
   else if (isDigital(f)) digitalBase(buf, f);
   else markers(buf, f, d.moon);
 }
@@ -2004,7 +2350,7 @@ void renderDial(uint16_t *buf, const Dial &d) {
 void renderExtras(uint16_t *buf, const Dial &d) {
   int f = d.face < 0 || d.face >= FACE_COUNT ? 0 : d.face;
   const Theme &t = THEMES[f];
-  if (f == F_ADVENT) return;
+  if (f == F_ADVENT || f == F_TWELVE) return;
   if (isDigital(f)) { digitalInfo(buf, f, d); return; }
   if (d.temps) {
     tempWindow(buf, t, CX - 96, CY, "IN", d.in, d.inHum);
@@ -2093,11 +2439,11 @@ static void adventTime(uint16_t *buf, float hour, float minute) {
   fillAll(buf, b, {244, 214, 120});
 }
 
-bool faceHasMinuteLayer(int f) { return f == F_ADVENT || isDigital(f); }
+bool faceHasMinuteLayer(int f) { return f == F_ADVENT || f == F_TWELVE || isDigital(f); }
 
 void drawMinuteLayer(uint16_t *buf, int face, int h24, int minute) {
   int f = face < 0 || face >= FACE_COUNT ? 0 : face;
-  if (f == F_ADVENT) adventTime(buf, h24, minute);
+  if (f == F_ADVENT || f == F_TWELVE) adventTime(buf, h24, minute);
   else if (isDigital(f)) digitalMinute(buf, f, h24 % 24, minute % 60);
 }
 
@@ -2110,7 +2456,7 @@ void drawHands(uint16_t *buf, int face, float hour, float minute, float second, 
 void drawSecondLayer(uint16_t *buf, int face, float hour, float minute, float second, bool showSeconds) {
   int f = face < 0 || face >= FACE_COUNT ? 0 : face;
   const Theme &t = THEMES[f];
-  if (f == F_ADVENT) return;
+  if (f == F_ADVENT || f == F_TWELVE) return;
   if (isDigital(f)) { digitalSecond(buf, f, (int)hour % 24, (int)second % 60, showSeconds); return; }
   float ah = fmodf(hour, 12) / 12 * PI2, am = minute / 60 * PI2, as = second / 60 * PI2;
   Shape s;
@@ -2160,12 +2506,12 @@ uint32_t chimeColor(int f) {
 }
 
 void init() { glyph('0'); }
-bool faceHasSeconds(int f) { return f != F_ADVENT; }
+bool faceHasSeconds(int f) { return f != F_ADVENT && f != F_TWELVE; }
 
 const char *faceName(int f) {
   static const char *n[FACE_COUNT] = {"Gatsby", "Skyline", "Ivory", "Midnight", "Grandfather",
                                       "New Year", "Valentine's", "St. Patrick's", "Easter", "July 4th", "Halloween",
-                                      "Thanksgiving", "Christmas", "Advent", "Digital", "Nixie", "Flip"};
+                                      "Thanksgiving", "Christmas", "Advent", "12 Days", "Digital", "Nixie", "Flip"};
   return f >= 0 && f < FACE_COUNT ? n[f] : n[0];
 }
 const char *faceGroup(int f) { return f < F_NEWYEAR ? "Classic" : f < F_LED ? "Holidays" : "Digital"; }

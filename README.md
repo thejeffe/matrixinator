@@ -27,7 +27,8 @@ with Roman numerals, brass corners with scrollwork); holiday faces that count do
 (fireworks, confetti, gold stars), **Valentine's** (hearts, heart-tipped hands), **St. Patrick's** (shamrocks, gold
 coins), **Easter** (painted eggs, daisies, a pastel bezel), **July 4th** (stars, fireworks, a red and white bezel),
 **Halloween** (jack-o'-lanterns, bats, a pumpkin glow), **Thanksgiving** (autumn leaves, copper), **Christmas**
-(candy-cane hands, ornaments) and **Advent** (24 doors that open through December, the time as digits); and three
+(candy-cane hands, ornaments), **Advent** (24 doors that open through December, the time as digits) and
+**12 Days** (the song from Christmas Day to January 5: each day adds its gift, drawn with its count); and three
 digital ones with the date, weather and moon: **Digital** (seven segments in any colour: a 70s stereo's green-blue
 by default, or red for an old alarm clock), **Nixie** (glowing tubes) and **Flip** (flip-clock cards).
 The **Flip** face flips: when the minute turns, the top half of each changed card folds down and the new bottom
@@ -35,6 +36,10 @@ half falls into place. **Chimes** (off, on the hour, or on the hour and the quar
 light from the middle in the face's colour, one at :15, two at :30, three at :45, and on the hour four then one
 strong ring for each hour. Test buttons on the settings page (or `POST /api/clock {"test":"chime15"}`, `chime30`,
 `chime45`, `chime00`, `flip`) show them on the screen.
+**Holiday faces by themselves** (on by default): each holiday's face from 2 weeks before it to the day, then back
+to the chosen face; when two overlap, the later one starts the day after the earlier holiday (Easter after St.
+Patrick's). Christmas Dec 11-25, 12 Days Dec 26 to Jan 5, New Year on New Year's Eve and Day. Easter and
+Thanksgiving are worked out for each year. `GET /api/clock` says `faceNow`; `POST /api/clock {"autoFaces":false}`.
 Options: second hand, moon phase, clock brightness, time zone (time comes from NTP), and **at night**: screen off
 (a tap shows the clock for 30 s) or the clock dimmed to its own brightness.
 
