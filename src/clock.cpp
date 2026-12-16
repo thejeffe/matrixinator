@@ -776,6 +776,13 @@ int daysToHoliday(const Dial &d, int h) {
 // Automatic holiday faces: each holiday's face from 2 weeks before it to the day itself; when two would overlap,
 // the later one starts the day after the earlier holiday. Christmas time runs the Advent calendar (Dec 11-24), then
 // the 12 Days (Christmas Day, the first day, to Jan 5), with New Year on New Year's Eve and Day.
+static void civil(long z, int &y, int &m, int &d) {   // dayNumber() back to a date
+  z += 719468;
+  long era = (z >= 0 ? z : z - 146096) / 146097, doe = z - era * 146097;
+  long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  long mp = (5 * doy + 2) / 153;
+  d = (int)(doy - (153 * mp + 2) / 5 + 1); m = (int)(mp < 10 ? mp + 3 : mp - 9); y = (int)(yoe + era * 400 + (m <= 2));
+}
 // The holidays as the screen switches faces for them (clock.h HOLIDAY_SLOTS). Each ends on its day (Christmas and
 // Advent on Christmas Eve, the 12 Days on Jan 5) and lasts its length in days, or starts the day after the holiday
 // before. Overlaps: one inside another wins (Advent in Christmas, New Year in the 12 Days); otherwise the one whose day
@@ -792,15 +799,27 @@ int holidayDefaultFace(int s) {
                                        F_TWELVE, F_NEWYEAR, F_ADVENT};
   return s >= 0 && s < HOLIDAY_SLOTS ? f[s] : -1;
 }
-int holidayDefaultDays(int s) {
-  static const int n[HOLIDAY_SLOTS] = {15, 15, 15, 15, 15, 15, 0, 12, 2, 24};
-  return s >= 0 && s < HOLIDAY_SLOTS ? n[s] : 15;
+// How long each shows (clock.h HL_*): just its own days, weeks or months before it, or right after the one before.
+static const int HL_DEFAULT[HOLIDAY_SLOTS] = {HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2,
+                                              HL_WEEKS + 2, HL_AFTER, HL_OWN, HL_OWN, HL_OWN};
+int holidayDefaultDays(int s) { return s >= 0 && s < HOLIDAY_SLOTS ? HL_DEFAULT[s] : HL_WEEKS + 2; }
+static int holDays[HOLIDAY_SLOTS] = {HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2,
+                                     HL_WEEKS + 2, HL_AFTER, HL_OWN, HL_OWN, HL_OWN};
+static bool validLength(int v) {
+  return v == HL_OWN || v == HL_AFTER || (v > HL_WEEKS && v <= HL_WEEKS + 3) || (v > HL_MONTHS && v <= HL_MONTHS + 3);
 }
-static int holDays[HOLIDAY_SLOTS] = {15, 15, 15, 15, 15, 15, 0, 12, 2, 24};
-void setHolidayDays(int s, int days) {
-  if (s >= 0 && s < HOLIDAY_SLOTS) holDays[s] = days < 0 ? 0 : days > MAX_HOLIDAY_DAYS ? MAX_HOLIDAY_DAYS : days;
+void setHolidayDays(int s, int v) {
+  if (s >= 0 && s < HOLIDAY_SLOTS) holDays[s] = validLength(v) ? v : holidayDefaultDays(s);
 }
-int holidayDays(int s) { return s >= 0 && s < HOLIDAY_SLOTS ? holDays[s] : 0; }
+int holidayDays(int s) { return s >= 0 && s < HOLIDAY_SLOTS ? holDays[s] : HL_OWN; }
+const char *holidayLengthName(int v) {
+  static char b[40];
+  if (v == HL_OWN) return "Just the holiday";
+  if (v == HL_AFTER) return "Right after the holiday before";
+  if (v > HL_MONTHS) snprintf(b, sizeof b, "%d month%s before", v - HL_MONTHS, v - HL_MONTHS > 1 ? "s" : "");
+  else snprintf(b, sizeof b, "%d week%s before", v - HL_WEEKS, v - HL_WEEKS > 1 ? "s" : "");
+  return b;
+}
 static long holidayEnd(int s, int y) {                 // the last day of holiday s's run for year y
   int m = 12, d = 24;
   switch (s) {
@@ -823,7 +842,23 @@ int holidayOn(int year, int month, int mday) {
   int sl[N];
   for (int i = 0; i < N; i++) { sl[i] = i % HOLIDAY_SLOTS; en[i] = holidayEnd(sl[i], year - 1 + i / HOLIDAY_SLOTS); }
   for (int i = 0; i < N; i++) {
-    if (holDays[sl[i]] > 0) { st[i] = en[i] - holDays[sl[i]] + 1; continue; }
+    int v = holDays[sl[i]];
+    if (v == HL_OWN) {                                 // its own days: Advent Dec 1, 12 Days Dec 25, New Year's Eve, else the day
+      long own = sl[i] == S_ADVENT ? 24 : sl[i] == S_TWELVE ? 12 : sl[i] == S_NEWYEAR ? 2 : 1;
+      st[i] = en[i] - own + 1;
+      continue;
+    }
+    if (v > HL_MONTHS) {                               // months before: from the day after the same date that many months back
+      int y, m, d;
+      civil(en[i], y, m, d);
+      m -= v - HL_MONTHS;
+      while (m < 1) { m += 12; y--; }
+      static const int ML[13] = {0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+      if (d > ML[m]) d = ML[m];
+      st[i] = dayNumber(y, m, d) + 1;
+      continue;
+    }
+    if (v > HL_WEEKS) { st[i] = en[i] - 7 * (v - HL_WEEKS); continue; }   // weeks before, and the day
     long prev = en[i] - 400;                           // right after the holiday before (the latest that ends earlier)
     for (int j = 0; j < N; j++) if (en[j] < en[i] && en[j] > prev) prev = en[j];
     st[i] = prev + 1;
@@ -840,13 +875,6 @@ int holidayOn(int year, int month, int mday) {
   return best < 0 ? -1 : sl[best];
 }
 int holidayFaceOn(int year, int month, int mday) { return holidayDefaultFace(holidayOn(year, month, mday)); }
-static void civil(long z, int &y, int &m, int &d) {   // dayNumber() back to a date
-  z += 719468;
-  long era = (z >= 0 ? z : z - 146096) / 146097, doe = z - era * 146097;
-  long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-  long mp = (5 * doy + 2) / 153;
-  d = (int)(doy - (153 * mp + 2) / 5 + 1); m = (int)(mp < 10 ? mp + 3 : mp - 9); y = (int)(yoe + era * 400 + (m <= 2));
-}
 void holidaySpans(int year, int month, int mday, HolidaySpan out[HOLIDAY_SLOTS]) {
   for (int s = 0; s < HOLIDAY_SLOTS; s++) out[s] = HolidaySpan();
   long today = dayNumber(year, month, mday);

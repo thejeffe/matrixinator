@@ -36,15 +36,16 @@ half falls into place. **Chimes** (off, on the hour, or on the hour and the quar
 light from the middle in the face's colour, one at :15, two at :30, three at :45, and on the hour four then one
 strong ring for each hour. Test buttons on the settings page (or `POST /api/clock {"test":"chime15"}`, `chime30`,
 `chime45`, `chime00`, `flip`) show them on the screen.
-**Holiday faces by themselves** (on by default): each holiday has a face and a length: a number of days ending on
-its day (Christmas and Advent end on Christmas Eve, the 12 Days on Jan 5), or right after the holiday before. By
-default 15 days (2 weeks before), Christmas right after Thanksgiving, Advent Dec 1-24, 12 Days Dec 25 to Jan 5,
-New Year on New Year's Eve and Day. One inside another wins (Advent in Christmas, New Year in the 12 Days);
-other overlaps: the one whose day comes first, then the next from the day after (Easter after St. Patrick's).
-Easter and Thanksgiving are worked out for each year. The settings page lists the coming holidays with their dates,
-a face picker (or *Your face* to skip one) and the length for each. `GET /api/clock` gives `faceNow` and `holidays`;
-`POST /api/clock` takes `{"autoFaces":false}`, `{"holidayFaces":[...]}` (a face number per holiday in that order,
--1 = your face) and `{"holidayDays":[...]}` (0 = right after the holiday before).
+**Holiday faces by themselves** (on by default): each holiday has a face and a length ending on its day (Christmas
+and Advent end on Christmas Eve, the 12 Days on Jan 5): *just the holiday* (Advent Dec 1-24, 12 Days Dec 25 to
+Jan 5, New Year's Eve and Day, the others the day itself), 1-3 weeks or 1-3 months before, or right after the
+holiday before. By default 2 weeks, Christmas right after Thanksgiving, Advent, 12 Days and New Year just the
+holiday. One inside another wins (Advent in Christmas, New Year in the 12 Days); other overlaps: the one whose day
+comes first, then the next from the day after (Easter after St. Patrick's). Easter and Thanksgiving are worked
+out for each year. The settings page lists the coming holidays with their dates, a face picker (or *Your face* to
+skip one) and the length for each. `GET /api/clock` gives `faceNow` and `holidays`; `POST /api/clock` takes
+`{"autoFaces":false}`, `{"holidayFaces":[...]}` (a face number per holiday in that order, -1 = your face) and
+`{"holidayLengths":[...]}` (each holiday's `lengthCode`).
 Options: second hand, moon phase, clock brightness, time zone (time comes from NTP), and **at night**: screen off
 (a tap shows the clock for 30 s) or the clock dimmed to its own brightness.
 

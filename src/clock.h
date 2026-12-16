@@ -20,15 +20,20 @@ int holidayOf(int face);                 // which holiday a face is for (1..8, 0
 // The holiday face for a date when faces switch by themselves (-1: none, keep the chosen face), with the default faces.
 int holidayFaceOn(int year, int month, int mday);
 // The same by holiday, so each can have its own face and length: Valentine's, St. Patrick's, Easter, July 4th,
-// Halloween, Thanksgiving, Christmas, 12 Days, New Year, Advent. Each runs for its days up to its day (Christmas and
-// Advent to Christmas Eve, 12 Days to Jan 5), or with 0 days from the day after the holiday before. Overlaps: one
-// inside another wins; otherwise the one whose day comes first, and the next starts the day after it.
-static const int HOLIDAY_SLOTS = 10, MAX_HOLIDAY_DAYS = 60;
+// Halloween, Thanksgiving, Christmas, 12 Days, New Year, Advent. Each runs up to its day (Christmas and Advent to
+// Christmas Eve, 12 Days to Jan 5) for its length. Overlaps: one inside another wins; otherwise the one whose day
+// comes first, and the next starts the day after it.
+static const int HOLIDAY_SLOTS = 10;
+// How long a holiday's face shows: HL_OWN just its own days (Advent Dec 1-24, 12 Days Dec 25 - Jan 5, New Year's
+// Eve and Day, the others the day itself), HL_AFTER from the day after the holiday before, HL_WEEKS + 1..3 weeks
+// before the day, HL_MONTHS + 1..3 months before.
+static const int HL_OWN = -1, HL_AFTER = 0, HL_WEEKS = 100, HL_MONTHS = 200;
 const char *holidayName(int slot);
 int holidayDefaultFace(int slot);
 int holidayDefaultDays(int slot);
-void setHolidayDays(int slot, int days);      // 0 = right after the holiday before
+void setHolidayDays(int slot, int length);    // one of the HL_ values
 int holidayDays(int slot);
+const char *holidayLengthName(int length);    // "2 weeks before", "Just the holiday"...
 int holidayOn(int year, int month, int mday);          // which holiday's days these are (-1: none)
 // The coming days of each holiday (the ones going on now, or next), for the settings page: from y0-m0-d0 to y1-m1-d1.
 struct HolidaySpan { int y0 = 0, m0 = 0, d0 = 0, y1 = 0, m1 = 0, d1 = 0; };

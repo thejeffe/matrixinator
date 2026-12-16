@@ -1915,13 +1915,10 @@ static String holidayList() {
     }
     h += "</optgroup></select><select name=hl" + String(i) + " aria-label='How long for " + clk::holidayName(i) + "'>";
     int dd = clk::holidayDays(i);
-    h += "<option value=0" + String(dd == 0 ? " selected" : "") + ">Right after the holiday before</option>";
-    static const int LEN[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24, 28, 30, 35, 42, 45, 50, 60};
-    bool listed = false;
-    for (int n : LEN) listed |= n == dd;
-    if (!listed && dd > 0) h += "<option value=" + String(dd) + " selected>" + String(dd) + " days</option>";
+    static const int LEN[] = {clk::HL_OWN, clk::HL_WEEKS + 1, clk::HL_WEEKS + 2, clk::HL_WEEKS + 3, clk::HL_MONTHS + 1,
+                              clk::HL_MONTHS + 2, clk::HL_MONTHS + 3, clk::HL_AFTER};
     for (int n : LEN)
-      h += "<option value=" + String(n) + (dd == n ? " selected>" : ">") + String(n) + (n == 1 ? " day (just the day)" : " days") + "</option>";
+      h += "<option value=" + String(n) + (dd == n ? " selected>" : ">") + clk::holidayLengthName(n) + "</option>";
     h += "</select></div></div>";
   }
   return h + "</div>";
@@ -1950,7 +1947,8 @@ static void fillClock(JsonObject c) {
         o["from"] = a;
         o["to"] = b;
         o["face"] = S.hface[i] >= 0 ? clk::faceName(S.hface[i]) : "(chosen face)";
-        o["days"] = clk::holidayDays(i);                // 0 = from the day after the holiday before
+        o["length"] = clk::holidayLengthName(clk::holidayDays(i));
+        o["lengthCode"] = clk::holidayDays(i);          // -1 own days, 0 after the one before, 101-103 weeks, 201-203 months
       }
     }
   }
@@ -2175,8 +2173,9 @@ static void handleRoot() {
        "turn the glow up and the unlit segments down.</p></div>"
        "<p style='margin:18px 0 4px'><b>Holidays</b></p>"
        "<label><input type=checkbox name=autof " + String(S.autoFace ? "checked" : "") + "> Holiday faces by themselves</label>"
-       "<p class=note>For each holiday: its face (or Your face to skip it), and how many days it shows, ending on the "
-       "day (Christmas and Advent end on Christmas Eve, the 12 Days on Jan 5), or right after the holiday before. "
+       "<p class=note>For each holiday: its face (or Your face to skip it), and how long it shows before the day "
+       "(Christmas and Advent end on Christmas Eve, the 12 Days on Jan 5): just the holiday, weeks or months before, "
+       "or right after the holiday before. "
        "One inside another wins (Advent inside Christmas, New Year inside the 12 Days); when two overlap otherwise, "
        "the next starts the day after the first one's day. Easter and Thanksgiving move each year.</p>";
   h += holidayList();
@@ -2509,8 +2508,8 @@ static void setupWeb() {
           if (hf[i].is<int>()) S.hface[i] = constrain(hf[i].as<int>(), -1, clk::FACE_COUNT - 1);
         save = true;
       }
-      if (in["holidayDays"].is<JsonArrayConst>()) {    // [days per holiday, in GET's order; 0 = right after the one before]
-        JsonArrayConst hd = in["holidayDays"];
+      if (in["holidayLengths"].is<JsonArrayConst>()) {  // [lengthCode per holiday, in GET's order]
+        JsonArrayConst hd = in["holidayLengths"];
         for (int i = 0; i < clk::HOLIDAY_SLOTS && i < (int)hd.size(); i++)
           if (hd[i].is<int>()) clk::setHolidayDays(i, hd[i].as<int>());
         save = true;
