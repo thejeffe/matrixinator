@@ -2067,8 +2067,8 @@ static void handleRoot() {
        "<p class=note>The holiday faces count down to their day in the window under 12.</p>"
        "<label><input type=checkbox name=autof " + String(S.autoFace ? "checked" : "") + "> Holiday faces by themselves</label>"
        "<p class=note>Each holiday's face from 2 weeks before it to the day, then back to the face above. When two "
-       "overlap, the later one starts the day after the earlier holiday. Christmas Dec 11-25, 12 Days Dec 26 to "
-       "Jan 5, New Year on New Year's Eve and Day.</p>"
+       "overlap, the later one starts the day after the earlier holiday. Advent Dec 11-24, 12 Days Christmas Day "
+       "to Jan 5, New Year on New Year's Eve and Day.</p>"
        "<img id=pv alt='Clock preview' src='/api/clock.jpg?v=" + String(VERSION) + "&face=" + String(S.face) +
        "' onload=\"this.style.opacity=1\" onerror=\"this.style.opacity=1\""
        " style='width:100%;max-width:320px;aspect-ratio:1;display:block;margin:6px auto;border-radius:10px;background:#000;transition:opacity .2s'>"

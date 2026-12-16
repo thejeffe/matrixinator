@@ -18,8 +18,8 @@ const char *faceName(int face);          // Gatsby, Skyline, Ivory, Midnight, Gr
 const char *faceGroup(int face);         // "Classic", "Holidays" or "Digital" (for the settings page's list)
 int holidayOf(int face);                 // which holiday a face is for (1..8, 0 = none): the countdown
 // The holiday face for a date when faces switch by themselves (-1: none, keep the chosen face). From 2 weeks before
-// each holiday to the day (overlaps: the later one starts the day after the earlier holiday); Christmas Dec 11-25,
-// 12 Days Dec 26 - Jan 5, New Year on Dec 31 and Jan 1.
+// each holiday to the day (overlaps: the later one starts the day after the earlier holiday); Advent Dec 11-24,
+// 12 Days Dec 25 - Jan 5, New Year on Dec 31 and Jan 1.
 int holidayFaceOn(int year, int month, int mday);
 bool faceHasSeconds(int face);           // false: the face never shows seconds (Advent, 12 Days)
 

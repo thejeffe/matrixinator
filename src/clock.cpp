@@ -774,15 +774,15 @@ int daysToHoliday(const Dial &d, int h) {
   return -1;
 }
 // Automatic holiday faces: each holiday's face from 2 weeks before it to the day itself; when two would overlap,
-// the later one starts the day after the earlier holiday. Christmas time runs Christmas (Dec 11-25), then the 12 Days
-// (Dec 26 - Jan 5), with New Year on New Year's Eve and Day.
+// the later one starts the day after the earlier holiday. Christmas time runs the Advent calendar (Dec 11-24), then
+// the 12 Days (Christmas Day, the first day, to Jan 5), with New Year on New Year's Eve and Day.
 int holidayFaceOn(int year, int month, int mday) {
   if (month < 1 || month > 12 || mday < 1) return -1;
-  if ((month == 12 && mday >= 26) || (month == 1 && mday <= 5))
+  if ((month == 12 && mday >= 25) || (month == 1 && mday <= 5))
     return (month == 12 && mday == 31) || (month == 1 && mday == 1) ? F_NEWYEAR : F_TWELVE;
   static const int ORDER[7][2] = {{H_VALENTINE, F_VALENTINE}, {H_PATRICK, F_PATRICK}, {H_EASTER, F_EASTER},
                                   {H_JULY4, F_JULY4}, {H_HALLOWEEN, F_HALLOWEEN}, {H_THANKS, F_THANKS},
-                                  {H_XMAS, F_CHRISTMAS}};
+                                  {H_XMAS, F_ADVENT}};   // (Christmas Day itself is the 12 Days' first)
   long today = dayNumber(year, month, mday), prev = dayNumber(year, 1, 5);   // the 12 Days end on Jan 5
   for (auto &h : ORDER) {
     int m, d;

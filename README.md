@@ -38,7 +38,7 @@ strong ring for each hour. Test buttons on the settings page (or `POST /api/cloc
 `chime45`, `chime00`, `flip`) show them on the screen.
 **Holiday faces by themselves** (on by default): each holiday's face from 2 weeks before it to the day, then back
 to the chosen face; when two overlap, the later one starts the day after the earlier holiday (Easter after St.
-Patrick's). Christmas Dec 11-25, 12 Days Dec 26 to Jan 5, New Year on New Year's Eve and Day. Easter and
+Patrick's). Advent Dec 11-24, 12 Days Christmas Day to Jan 5, New Year on New Year's Eve and Day. Easter and
 Thanksgiving are worked out for each year. `GET /api/clock` says `faceNow`; `POST /api/clock {"autoFaces":false}`.
 Options: second hand, moon phase, clock brightness, time zone (time comes from NTP), and **at night**: screen off
 (a tap shows the clock for 30 s) or the clock dimmed to its own brightness.
