@@ -776,36 +776,68 @@ int daysToHoliday(const Dial &d, int h) {
 // Automatic holiday faces: each holiday's face from 2 weeks before it to the day itself; when two would overlap,
 // the later one starts the day after the earlier holiday. Christmas time runs the Advent calendar (Dec 11-24), then
 // the 12 Days (Christmas Day, the first day, to Jan 5), with New Year on New Year's Eve and Day.
-// The holidays as the screen switches faces for them (clock.h HOLIDAY_SLOTS), in the order of the year.
-enum { S_VALENTINE, S_PATRICK, S_EASTER, S_JULY4, S_HALLOWEEN, S_THANKS, S_XMAS, S_TWELVE, S_NEWYEAR };
-static_assert(S_NEWYEAR + 1 == HOLIDAY_SLOTS, "clock.h HOLIDAY_SLOTS");
+// The holidays as the screen switches faces for them (clock.h HOLIDAY_SLOTS). Each ends on its day (Christmas and
+// Advent on Christmas Eve, the 12 Days on Jan 5) and lasts its length in days, or starts the day after the holiday
+// before. Overlaps: one inside another wins (Advent in Christmas, New Year in the 12 Days); otherwise the one whose day
+// comes first keeps the screen and the next starts the day after it.
+enum { S_VALENTINE, S_PATRICK, S_EASTER, S_JULY4, S_HALLOWEEN, S_THANKS, S_XMAS, S_TWELVE, S_NEWYEAR, S_ADVENT };
+static_assert(S_ADVENT + 1 == HOLIDAY_SLOTS, "clock.h HOLIDAY_SLOTS");
 const char *holidayName(int s) {
   static const char *n[HOLIDAY_SLOTS] = {"Valentine's Day", "St. Patrick's Day", "Easter", "July 4th", "Halloween",
-                                         "Thanksgiving", "Christmas", "12 Days of Christmas", "New Year"};
+                                         "Thanksgiving", "Christmas", "12 Days of Christmas", "New Year", "Advent"};
   return s >= 0 && s < HOLIDAY_SLOTS ? n[s] : "";
 }
 int holidayDefaultFace(int s) {
-  static const int f[HOLIDAY_SLOTS] = {F_VALENTINE, F_PATRICK, F_EASTER, F_JULY4, F_HALLOWEEN, F_THANKS, F_ADVENT,
-                                       F_TWELVE, F_NEWYEAR};
+  static const int f[HOLIDAY_SLOTS] = {F_VALENTINE, F_PATRICK, F_EASTER, F_JULY4, F_HALLOWEEN, F_THANKS, F_CHRISTMAS,
+                                       F_TWELVE, F_NEWYEAR, F_ADVENT};
   return s >= 0 && s < HOLIDAY_SLOTS ? f[s] : -1;
+}
+int holidayDefaultDays(int s) {
+  static const int n[HOLIDAY_SLOTS] = {15, 15, 15, 15, 15, 15, 0, 12, 2, 24};
+  return s >= 0 && s < HOLIDAY_SLOTS ? n[s] : 15;
+}
+static int holDays[HOLIDAY_SLOTS] = {15, 15, 15, 15, 15, 15, 0, 12, 2, 24};
+void setHolidayDays(int s, int days) {
+  if (s >= 0 && s < HOLIDAY_SLOTS) holDays[s] = days < 0 ? 0 : days > MAX_HOLIDAY_DAYS ? MAX_HOLIDAY_DAYS : days;
+}
+int holidayDays(int s) { return s >= 0 && s < HOLIDAY_SLOTS ? holDays[s] : 0; }
+static long holidayEnd(int s, int y) {                 // the last day of holiday s's run for year y
+  int m = 12, d = 24;
+  switch (s) {
+    case S_VALENTINE: holidayDate(H_VALENTINE, y, m, d); break;
+    case S_PATRICK: holidayDate(H_PATRICK, y, m, d); break;
+    case S_EASTER: holidayDate(H_EASTER, y, m, d); break;
+    case S_JULY4: holidayDate(H_JULY4, y, m, d); break;
+    case S_HALLOWEEN: holidayDate(H_HALLOWEEN, y, m, d); break;
+    case S_THANKS: holidayDate(H_THANKS, y, m, d); break;
+    case S_TWELVE: return dayNumber(y + 1, 1, 5);
+    case S_NEWYEAR: return dayNumber(y + 1, 1, 1);
+    default: break;                                    // Christmas, Advent: Christmas Eve
+  }
+  return dayNumber(y, m, d);
 }
 int holidayOn(int year, int month, int mday) {
   if (month < 1 || month > 12 || mday < 1) return -1;
-  if ((month == 12 && mday >= 25) || (month == 1 && mday <= 5))
-    return (month == 12 && mday == 31) || (month == 1 && mday == 1) ? S_NEWYEAR : S_TWELVE;
-  static const int ORDER[7][2] = {{H_VALENTINE, S_VALENTINE}, {H_PATRICK, S_PATRICK}, {H_EASTER, S_EASTER},
-                                  {H_JULY4, S_JULY4}, {H_HALLOWEEN, S_HALLOWEEN}, {H_THANKS, S_THANKS},
-                                  {H_XMAS, S_XMAS}};   // (Christmas Day itself is the 12 Days' first)
-  long today = dayNumber(year, month, mday), prev = dayNumber(year, 1, 5);   // the 12 Days end on Jan 5
-  for (auto &h : ORDER) {
-    int m, d;
-    holidayDate(h[0], year, m, d);
-    long day = dayNumber(year, m, d), start = day - 14 > prev + 1 ? day - 14 : prev + 1;
-    if (h[0] == H_XMAS) day--;                         // Christmas's own face ends on Christmas Eve
-    if (today >= start && today <= day) return h[1];
-    prev = day;
+  const int N = 3 * HOLIDAY_SLOTS;
+  long st[N], en[N];
+  int sl[N];
+  for (int i = 0; i < N; i++) { sl[i] = i % HOLIDAY_SLOTS; en[i] = holidayEnd(sl[i], year - 1 + i / HOLIDAY_SLOTS); }
+  for (int i = 0; i < N; i++) {
+    if (holDays[sl[i]] > 0) { st[i] = en[i] - holDays[sl[i]] + 1; continue; }
+    long prev = en[i] - 400;                           // right after the holiday before (the latest that ends earlier)
+    for (int j = 0; j < N; j++) if (en[j] < en[i] && en[j] > prev) prev = en[j];
+    st[i] = prev + 1;
   }
-  return -1;
+  long t = dayNumber(year, month, mday);
+  int best = -1;
+  for (int i = 0; i < N; i++) {
+    if (t < st[i] || t > en[i]) continue;
+    if (best < 0) { best = i; continue; }
+    bool iIn = st[i] >= st[best] && en[i] <= en[best], bIn = st[best] >= st[i] && en[best] <= en[i];
+    if (iIn && !bIn) best = i;                         // inside the other: wins
+    else if (!iIn && !bIn && en[i] < en[best]) best = i;   // overlapping: the one whose day comes first
+  }
+  return best < 0 ? -1 : sl[best];
 }
 int holidayFaceOn(int year, int month, int mday) { return holidayDefaultFace(holidayOn(year, month, mday)); }
 static void civil(long z, int &y, int &m, int &d) {   // dayNumber() back to a date

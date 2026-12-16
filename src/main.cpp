@@ -91,8 +91,11 @@ static void loadSettings() {
   S.mode = constrain(prefs.getInt("mode", 1), 0, 2);
   S.face = constrain(prefs.getInt("face", 0), 0, clk::FACE_COUNT - 1);
   S.autoFace = prefs.getBool("autof", true);
-  for (int i = 0; i < clk::HOLIDAY_SLOTS; i++)
+  for (int i = 0; i < clk::HOLIDAY_SLOTS; i++) {
     S.hface[i] = constrain(prefs.getInt(("hf" + String(i)).c_str(), clk::holidayDefaultFace(i)), -1, clk::FACE_COUNT - 1);
+    clk::setHolidayDays(i, prefs.getInt(("hl" + String(i)).c_str(), clk::holidayDefaultDays(i)));
+  }
+  if (prefs.getInt("fv", 1) < 4 && S.hface[6] == 13) S.hface[6] = 12;   // v4: Christmas gets the Christmas face (Advent has its own)
   S.secs = prefs.getBool("secs", true);
   S.moon = prefs.getBool("moon", true);
   S.clkOn = constrain(prefs.getInt("con", 5 * 60), 0, 1439);
@@ -132,13 +135,13 @@ static void loadSettings() {
     clk::setDigitColor(f, prefs.getUInt(("dc" + k).c_str(), clk::defaultDigitColor(f)));
     clk::setDigitLevels(f, prefs.getInt(("dg" + k).c_str(), 100), prefs.getInt(("du" + k).c_str(), 100));
   }
-  bool migrate = prefs.getInt("fv", 1) < 3;
+  bool migrate = prefs.getInt("fv", 1) < 4;
   prefs.end();
   if (migrate) saveSettings();
 }
 static void saveSettings() {
   prefs.begin("mx", false);
-  prefs.putInt("fv", 3);
+  prefs.putInt("fv", 4);
   prefs.putString("ssid", S.ssid);
   prefs.putString("pass", S.pass);
   prefs.putString("name", S.name);
@@ -152,7 +155,10 @@ static void saveSettings() {
   prefs.putInt("mode", S.mode);
   prefs.putInt("face", S.face);
   prefs.putBool("autof", S.autoFace);
-  for (int i = 0; i < clk::HOLIDAY_SLOTS; i++) prefs.putInt(("hf" + String(i)).c_str(), S.hface[i]);
+  for (int i = 0; i < clk::HOLIDAY_SLOTS; i++) {
+    prefs.putInt(("hf" + String(i)).c_str(), S.hface[i]);
+    prefs.putInt(("hl" + String(i)).c_str(), clk::holidayDays(i));
+  }
   prefs.putBool("secs", S.secs);
   prefs.putBool("moon", S.moon);
   prefs.putInt("con", S.clkOn);
@@ -1890,7 +1896,8 @@ static String holidayList() {
   auto key = [&](int i) { return (long)sp[i].y0 * 10000 + sp[i].m0 * 100 + sp[i].d0; };
   std::sort(ord, ord + clk::HOLIDAY_SLOTS, [&](int a, int b) { return key(a) < key(b); });
   static const char *MON[13] = {"", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  String h = "<div class=hol>";
+  String h = "<style>.hol .hs{display:flex;gap:6px;flex-wrap:wrap}.hol .hs select{flex:1 1 8em;min-width:0}"
+             ".hol>div{margin:10px 0}</style><div class=hol>";
   for (int k = 0; k < clk::HOLIDAY_SLOTS; k++) {
     int i = ord[k];
     const clk::HolidaySpan &s = sp[i];
@@ -1898,14 +1905,24 @@ static String holidayList() {
     if (s.m0 < 1) when[0] = 0;
     else if (s.y0 != s.y1) snprintf(when, sizeof when, "%s %d, %d - %s %d, %d", MON[s.m0], s.d0, s.y0, MON[s.m1], s.d1, s.y1);
     else snprintf(when, sizeof when, "%s %d - %s %d, %d", MON[s.m0], s.d0, MON[s.m1], s.d1, s.y1);
-    h += "<label>" + String(clk::holidayName(i)) + " <span class=note>" + when + "</span><select name=hf" + String(i) + ">";
+    h += "<div><b>" + String(clk::holidayName(i)) + "</b> <span class=note>" + when + "</span><div class=hs>"
+         "<select name=hf" + String(i) + " aria-label='Face for " + clk::holidayName(i) + "'>";
     h += "<option value=-1" + String(S.hface[i] < 0 ? " selected" : "") + ">Your face (no change)</option>";
     for (int f = 0; f < clk::FACE_COUNT; f++) {
       if (!f || strcmp(clk::faceGroup(f), clk::faceGroup(f - 1)))
         h += String(f ? "</optgroup>" : "") + "<optgroup label=\"" + clk::faceGroup(f) + "\">";
       h += "<option value=" + String(f) + (S.hface[i] == f ? " selected>" : ">") + clk::faceName(f) + "</option>";
     }
-    h += "</optgroup></select></label>";
+    h += "</optgroup></select><select name=hl" + String(i) + " aria-label='How long for " + clk::holidayName(i) + "'>";
+    int dd = clk::holidayDays(i);
+    h += "<option value=0" + String(dd == 0 ? " selected" : "") + ">Right after the holiday before</option>";
+    static const int LEN[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24, 28, 30, 35, 42, 45, 50, 60};
+    bool listed = false;
+    for (int n : LEN) listed |= n == dd;
+    if (!listed && dd > 0) h += "<option value=" + String(dd) + " selected>" + String(dd) + " days</option>";
+    for (int n : LEN)
+      h += "<option value=" + String(n) + (dd == n ? " selected>" : ">") + String(n) + (n == 1 ? " day (just the day)" : " days") + "</option>";
+    h += "</select></div></div>";
   }
   return h + "</div>";
 }
@@ -1933,6 +1950,7 @@ static void fillClock(JsonObject c) {
         o["from"] = a;
         o["to"] = b;
         o["face"] = S.hface[i] >= 0 ? clk::faceName(S.hface[i]) : "(chosen face)";
+        o["days"] = clk::holidayDays(i);                // 0 = from the day after the holiday before
       }
     }
   }
@@ -2157,9 +2175,10 @@ static void handleRoot() {
        "turn the glow up and the unlit segments down.</p></div>"
        "<p style='margin:18px 0 4px'><b>Holidays</b></p>"
        "<label><input type=checkbox name=autof " + String(S.autoFace ? "checked" : "") + "> Holiday faces by themselves</label>"
-       "<p class=note>Each holiday's face from 2 weeks before it to the day, then back to the face above. When two "
-       "overlap, the later one starts the day after the earlier holiday. Easter and Thanksgiving move each year. "
-       "Pick a face for each, or Your face to skip it.</p>";
+       "<p class=note>For each holiday: its face (or Your face to skip it), and how many days it shows, ending on the "
+       "day (Christmas and Advent end on Christmas Eve, the 12 Days on Jan 5), or right after the holiday before. "
+       "One inside another wins (Advent inside Christmas, New Year inside the 12 Days); when two overlap otherwise, "
+       "the next starts the day after the first one's day. Easter and Thanksgiving move each year.</p>";
   h += holidayList();
   h += "<div class=fsave><button>Save</button></div>";
   {
@@ -2294,7 +2313,10 @@ static void handleSettings() {
     }
     S.autoFace = web.hasArg("autof");
     for (int i = 0; i < clk::HOLIDAY_SLOTS; i++)
+    {
       if (web.hasArg("hf" + String(i))) S.hface[i] = constrain(web.arg("hf" + String(i)).toInt(), -1, clk::FACE_COUNT - 1);
+      if (web.hasArg("hl" + String(i))) clk::setHolidayDays(i, web.arg("hl" + String(i)).toInt());
+    }
     S.secs = web.hasArg("secs");
     S.moon = web.hasArg("moon");
     S.clkOn = parseHhmm(web.arg("con"), S.clkOn);
@@ -2485,6 +2507,12 @@ static void setupWeb() {
         JsonArrayConst hf = in["holidayFaces"];
         for (int i = 0; i < clk::HOLIDAY_SLOTS && i < (int)hf.size(); i++)
           if (hf[i].is<int>()) S.hface[i] = constrain(hf[i].as<int>(), -1, clk::FACE_COUNT - 1);
+        save = true;
+      }
+      if (in["holidayDays"].is<JsonArrayConst>()) {    // [days per holiday, in GET's order; 0 = right after the one before]
+        JsonArrayConst hd = in["holidayDays"];
+        for (int i = 0; i < clk::HOLIDAY_SLOTS && i < (int)hd.size(); i++)
+          if (hd[i].is<int>()) clk::setHolidayDays(i, hd[i].as<int>());
         save = true;
       }
       if (in["mode"].is<int>()) { S.mode = constrain(in["mode"].as<int>(), 0, 2); save = true; }
