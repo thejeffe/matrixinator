@@ -16,6 +16,7 @@
 #include <Update.h>
 #include <Wire.h>
 #include <ArduinoJson.h>
+#include <algorithm>
 #include <esp32s3/rom/cache.h>
 #include <lwip/sockets.h>
 #include <JPEGDEC.h>
@@ -47,7 +48,8 @@ struct Settings {
   // clock
   int mode = 1;             // 0 = Auto (dark when nothing's sent), 1 = Auto (with clock), 2 = Clock only
   int face = 0;
-  bool autoFace = true;     // holiday faces by themselves: 2 weeks before each holiday (clk::holidayFaceOn)
+  bool autoFace = true;     // holiday faces by themselves: 2 weeks before each holiday (clk::holidayOn)
+  int hface[clk::HOLIDAY_SLOTS];   // the face for each holiday (-1: keep the chosen face)
   bool secs = true, moon = true;
   int clkOn = 5 * 60, clkOff = 22 * 60 + 30;   // shown from 5:00 to 22:30 (minutes after midnight)
   int clkBri = 200;
@@ -89,6 +91,8 @@ static void loadSettings() {
   S.mode = constrain(prefs.getInt("mode", 1), 0, 2);
   S.face = constrain(prefs.getInt("face", 0), 0, clk::FACE_COUNT - 1);
   S.autoFace = prefs.getBool("autof", true);
+  for (int i = 0; i < clk::HOLIDAY_SLOTS; i++)
+    S.hface[i] = constrain(prefs.getInt(("hf" + String(i)).c_str(), clk::holidayDefaultFace(i)), -1, clk::FACE_COUNT - 1);
   S.secs = prefs.getBool("secs", true);
   S.moon = prefs.getBool("moon", true);
   S.clkOn = constrain(prefs.getInt("con", 5 * 60), 0, 1439);
@@ -148,6 +152,7 @@ static void saveSettings() {
   prefs.putInt("mode", S.mode);
   prefs.putInt("face", S.face);
   prefs.putBool("autof", S.autoFace);
+  for (int i = 0; i < clk::HOLIDAY_SLOTS; i++) prefs.putInt(("hf" + String(i)).c_str(), S.hface[i]);
   prefs.putBool("secs", S.secs);
   prefs.putBool("moon", S.moon);
   prefs.putInt("con", S.clkOn);
@@ -1083,8 +1088,8 @@ static void drawChime(uint32_t now, uint32_t rgb, bool fresh) {
 // The face to show on a day: the chosen one, or a holiday's face around the holiday (when that's switched on).
 static int faceOn(const tm &t) {
   if (!S.autoFace || t.tm_year < 120) return S.face;          // (no clock time yet: the chosen face)
-  int f = clk::holidayFaceOn(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
-  return f >= 0 ? f : S.face;
+  int h = clk::holidayOn(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+  return h >= 0 && S.hface[h] >= 0 ? S.hface[h] : S.face;
 }
 static int clockTest = 0;                    // asked from the settings page: 1 flip, 2..5 chime at :15 :30 :45 :00
 
@@ -1872,6 +1877,39 @@ static String nowText() {
   return b;
 }
 
+// Settings page: the holidays in date order, the days each one's face is up, and a face picker for each.
+static String holidayList() {
+  time_t now = time(nullptr);
+  tm t;
+  localtime_r(&now, &t);
+  if (t.tm_year < 120) return "<p class=note>The holiday dates show once the clock has the time.</p>";
+  clk::HolidaySpan sp[clk::HOLIDAY_SLOTS];
+  clk::holidaySpans(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, sp);
+  int ord[clk::HOLIDAY_SLOTS];
+  for (int i = 0; i < clk::HOLIDAY_SLOTS; i++) ord[i] = i;
+  auto key = [&](int i) { return (long)sp[i].y0 * 10000 + sp[i].m0 * 100 + sp[i].d0; };
+  std::sort(ord, ord + clk::HOLIDAY_SLOTS, [&](int a, int b) { return key(a) < key(b); });
+  static const char *MON[13] = {"", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  String h = "<div class=hol>";
+  for (int k = 0; k < clk::HOLIDAY_SLOTS; k++) {
+    int i = ord[k];
+    const clk::HolidaySpan &s = sp[i];
+    char when[40];
+    if (s.m0 < 1) when[0] = 0;
+    else if (s.y0 != s.y1) snprintf(when, sizeof when, "%s %d, %d - %s %d, %d", MON[s.m0], s.d0, s.y0, MON[s.m1], s.d1, s.y1);
+    else snprintf(when, sizeof when, "%s %d - %s %d, %d", MON[s.m0], s.d0, MON[s.m1], s.d1, s.y1);
+    h += "<label>" + String(clk::holidayName(i)) + " <span class=note>" + when + "</span><select name=hf" + String(i) + ">";
+    h += "<option value=-1" + String(S.hface[i] < 0 ? " selected" : "") + ">Your face (no change)</option>";
+    for (int f = 0; f < clk::FACE_COUNT; f++) {
+      if (!f || strcmp(clk::faceGroup(f), clk::faceGroup(f - 1)))
+        h += String(f ? "</optgroup>" : "") + "<optgroup label=\"" + clk::faceGroup(f) + "\">";
+      h += "<option value=" + String(f) + (S.hface[i] == f ? " selected>" : ">") + clk::faceName(f) + "</option>";
+    }
+    h += "</optgroup></select></label>";
+  }
+  return h + "</div>";
+}
+
 static void fillClock(JsonObject c) {
   c["mode"] = MODES[S.mode];
   c["face"] = clk::faceName(S.face);
@@ -1882,6 +1920,21 @@ static void fillClock(JsonObject c) {
     tm t;
     localtime_r(&now, &t);
     c["faceNow"] = clk::faceName(faceOn(t));           // what's on the screen today
+    if (t.tm_year >= 120) {                            // each holiday: its coming days and its face
+      clk::HolidaySpan sp[clk::HOLIDAY_SLOTS];
+      clk::holidaySpans(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, sp);
+      JsonArray hs = c["holidays"].to<JsonArray>();
+      char a[12], b[12];
+      for (int i = 0; i < clk::HOLIDAY_SLOTS; i++) {
+        JsonObject o = hs.add<JsonObject>();
+        o["name"] = clk::holidayName(i);
+        snprintf(a, sizeof a, "%04d-%02d-%02d", sp[i].y0, sp[i].m0, sp[i].d0);
+        snprintf(b, sizeof b, "%04d-%02d-%02d", sp[i].y1, sp[i].m1, sp[i].d1);
+        o["from"] = a;
+        o["to"] = b;
+        o["face"] = S.hface[i] >= 0 ? clk::faceName(S.hface[i]) : "(chosen face)";
+      }
+    }
   }
   if (clk::defaultDigitColor(S.face)) {
     char hex[8];
@@ -2065,10 +2118,6 @@ static void handleRoot() {
   }
   h += "</optgroup></select></label>"
        "<p class=note>The holiday faces count down to their day in the window under 12.</p>"
-       "<label><input type=checkbox name=autof " + String(S.autoFace ? "checked" : "") + "> Holiday faces by themselves</label>"
-       "<p class=note>Each holiday's face from 2 weeks before it to the day, then back to the face above. When two "
-       "overlap, the later one starts the day after the earlier holiday. Advent Dec 11-24, 12 Days Christmas Day "
-       "to Jan 5, New Year on New Year's Eve and Day.</p>"
        "<img id=pv alt='Clock preview' src='/api/clock.jpg?v=" + String(VERSION) + "&face=" + String(S.face) +
        "' onload=\"this.style.opacity=1\" onerror=\"this.style.opacity=1\""
        " style='width:100%;max-width:320px;aspect-ratio:1;display:block;margin:6px auto;border-radius:10px;background:#000;transition:opacity .2s'>"
@@ -2105,7 +2154,14 @@ static void handleRoot() {
        "<label id=dul>Unlit segments <b id=duv></b><input type=range id=dun min=0 max=300 step=5></label>"
        "<button type=button id=dreset>Default colour</button>"
        "<p class=note>Hue moves green (150\u00b0) towards blue (190\u00b0) one degree at a time. For a deeper colour on the backlit screen, keep saturation at 100%, "
-       "turn the glow up and the unlit segments down.</p></div><div class=fsave><button>Save</button></div>";
+       "turn the glow up and the unlit segments down.</p></div>"
+       "<p style='margin:18px 0 4px'><b>Holidays</b></p>"
+       "<label><input type=checkbox name=autof " + String(S.autoFace ? "checked" : "") + "> Holiday faces by themselves</label>"
+       "<p class=note>Each holiday's face from 2 weeks before it to the day, then back to the face above. When two "
+       "overlap, the later one starts the day after the earlier holiday. Easter and Thanksgiving move each year. "
+       "Pick a face for each, or Your face to skip it.</p>";
+  h += holidayList();
+  h += "<div class=fsave><button>Save</button></div>";
   {
     String dj = "{";
     for (int f = 0; f < clk::FACE_COUNT; f++) {
@@ -2237,6 +2293,8 @@ static void handleSettings() {
       clk::setDigitLevels(f, web.arg("dg" + String(f)).toInt(), web.arg("du" + String(f)).toInt());
     }
     S.autoFace = web.hasArg("autof");
+    for (int i = 0; i < clk::HOLIDAY_SLOTS; i++)
+      if (web.hasArg("hf" + String(i))) S.hface[i] = constrain(web.arg("hf" + String(i)).toInt(), -1, clk::FACE_COUNT - 1);
     S.secs = web.hasArg("secs");
     S.moon = web.hasArg("moon");
     S.clkOn = parseHhmm(web.arg("con"), S.clkOn);
@@ -2423,6 +2481,12 @@ static void setupWeb() {
       bool save = false;
       if (in["face"].is<int>()) { S.face = constrain(in["face"].as<int>(), 0, clk::FACE_COUNT - 1); save = true; }
       if (in["autoFaces"].is<bool>()) { S.autoFace = in["autoFaces"].as<bool>(); save = true; }
+      if (in["holidayFaces"].is<JsonArrayConst>()) {   // [face per holiday, in GET's order; -1 = the chosen face]
+        JsonArrayConst hf = in["holidayFaces"];
+        for (int i = 0; i < clk::HOLIDAY_SLOTS && i < (int)hf.size(); i++)
+          if (hf[i].is<int>()) S.hface[i] = constrain(hf[i].as<int>(), -1, clk::FACE_COUNT - 1);
+        save = true;
+      }
       if (in["mode"].is<int>()) { S.mode = constrain(in["mode"].as<int>(), 0, 2); save = true; }
       if (in["boot"].is<int>()) { S.bootSecs = constrain(in["boot"].as<int>(), 0, 120); save = true; }   // the power-on logo's seconds
       if (clk::defaultDigitColor(S.face)) {           // the digital face's colour: "#rrggbb", glow %, unlit %

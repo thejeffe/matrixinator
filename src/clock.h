@@ -21,6 +21,14 @@ int holidayOf(int face);                 // which holiday a face is for (1..8, 0
 // each holiday to the day (overlaps: the later one starts the day after the earlier holiday); Advent Dec 11-24,
 // 12 Days Dec 25 - Jan 5, New Year on Dec 31 and Jan 1.
 int holidayFaceOn(int year, int month, int mday);
+// The same by holiday, so each can have its own face: 9 holidays (Valentine's ... Christmas, 12 Days, New Year).
+static const int HOLIDAY_SLOTS = 9;
+const char *holidayName(int slot);
+int holidayDefaultFace(int slot);
+int holidayOn(int year, int month, int mday);          // which holiday's days these are (-1: none)
+// The coming days of each holiday (the ones going on now, or next), for the settings page: from y0-m0-d0 to y1-m1-d1.
+struct HolidaySpan { int y0 = 0, m0 = 0, d0 = 0, y1 = 0, m1 = 0, d1 = 0; };
+void holidaySpans(int year, int month, int mday, HolidaySpan out[HOLIDAY_SLOTS]);
 bool faceHasSeconds(int face);           // false: the face never shows seconds (Advent, 12 Days)
 
 struct Dial {

@@ -776,22 +776,68 @@ int daysToHoliday(const Dial &d, int h) {
 // Automatic holiday faces: each holiday's face from 2 weeks before it to the day itself; when two would overlap,
 // the later one starts the day after the earlier holiday. Christmas time runs the Advent calendar (Dec 11-24), then
 // the 12 Days (Christmas Day, the first day, to Jan 5), with New Year on New Year's Eve and Day.
-int holidayFaceOn(int year, int month, int mday) {
+// The holidays as the screen switches faces for them (clock.h HOLIDAY_SLOTS), in the order of the year.
+enum { S_VALENTINE, S_PATRICK, S_EASTER, S_JULY4, S_HALLOWEEN, S_THANKS, S_XMAS, S_TWELVE, S_NEWYEAR };
+static_assert(S_NEWYEAR + 1 == HOLIDAY_SLOTS, "clock.h HOLIDAY_SLOTS");
+const char *holidayName(int s) {
+  static const char *n[HOLIDAY_SLOTS] = {"Valentine's Day", "St. Patrick's Day", "Easter", "July 4th", "Halloween",
+                                         "Thanksgiving", "Christmas", "12 Days of Christmas", "New Year"};
+  return s >= 0 && s < HOLIDAY_SLOTS ? n[s] : "";
+}
+int holidayDefaultFace(int s) {
+  static const int f[HOLIDAY_SLOTS] = {F_VALENTINE, F_PATRICK, F_EASTER, F_JULY4, F_HALLOWEEN, F_THANKS, F_ADVENT,
+                                       F_TWELVE, F_NEWYEAR};
+  return s >= 0 && s < HOLIDAY_SLOTS ? f[s] : -1;
+}
+int holidayOn(int year, int month, int mday) {
   if (month < 1 || month > 12 || mday < 1) return -1;
   if ((month == 12 && mday >= 25) || (month == 1 && mday <= 5))
-    return (month == 12 && mday == 31) || (month == 1 && mday == 1) ? F_NEWYEAR : F_TWELVE;
-  static const int ORDER[7][2] = {{H_VALENTINE, F_VALENTINE}, {H_PATRICK, F_PATRICK}, {H_EASTER, F_EASTER},
-                                  {H_JULY4, F_JULY4}, {H_HALLOWEEN, F_HALLOWEEN}, {H_THANKS, F_THANKS},
-                                  {H_XMAS, F_ADVENT}};   // (Christmas Day itself is the 12 Days' first)
+    return (month == 12 && mday == 31) || (month == 1 && mday == 1) ? S_NEWYEAR : S_TWELVE;
+  static const int ORDER[7][2] = {{H_VALENTINE, S_VALENTINE}, {H_PATRICK, S_PATRICK}, {H_EASTER, S_EASTER},
+                                  {H_JULY4, S_JULY4}, {H_HALLOWEEN, S_HALLOWEEN}, {H_THANKS, S_THANKS},
+                                  {H_XMAS, S_XMAS}};   // (Christmas Day itself is the 12 Days' first)
   long today = dayNumber(year, month, mday), prev = dayNumber(year, 1, 5);   // the 12 Days end on Jan 5
   for (auto &h : ORDER) {
     int m, d;
     holidayDate(h[0], year, m, d);
     long day = dayNumber(year, m, d), start = day - 14 > prev + 1 ? day - 14 : prev + 1;
+    if (h[0] == H_XMAS) day--;                         // Christmas's own face ends on Christmas Eve
     if (today >= start && today <= day) return h[1];
     prev = day;
   }
   return -1;
+}
+int holidayFaceOn(int year, int month, int mday) { return holidayDefaultFace(holidayOn(year, month, mday)); }
+static void civil(long z, int &y, int &m, int &d) {   // dayNumber() back to a date
+  z += 719468;
+  long era = (z >= 0 ? z : z - 146096) / 146097, doe = z - era * 146097;
+  long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  long mp = (5 * doy + 2) / 153;
+  d = (int)(doy - (153 * mp + 2) / 5 + 1); m = (int)(mp < 10 ? mp + 3 : mp - 9); y = (int)(yoe + era * 400 + (m <= 2));
+}
+void holidaySpans(int year, int month, int mday, HolidaySpan out[HOLIDAY_SLOTS]) {
+  for (int s = 0; s < HOLIDAY_SLOTS; s++) out[s] = HolidaySpan();
+  long today = dayNumber(year, month, mday);
+  long first[HOLIDAY_SLOTS], last[HOLIDAY_SLOTS];
+  bool done[HOLIDAY_SLOTS] = {};
+  for (int s = 0; s < HOLIDAY_SLOTS; s++) first[s] = last[s] = -1000000;
+  for (long t = today - 45; t <= today + 400; t++) {   // each holiday's run of days that ends today or later
+    int y, m, d;
+    civil(t, y, m, d);
+    int s = holidayOn(y, m, d);
+    if (s < 0 || done[s]) continue;
+    if (first[s] > -1000000 && t - last[s] > 4) {       // a new run (gaps of a few days, New Year in the 12 Days, join)
+      if (last[s] >= today) { done[s] = true; continue; }
+      first[s] = t;
+    }
+    if (first[s] == -1000000) first[s] = t;
+    last[s] = t;
+  }
+  for (int s = 0; s < HOLIDAY_SLOTS; s++) {
+    if (first[s] == -1000000) continue;
+    civil(first[s], out[s].y0, out[s].m0, out[s].d0);
+    civil(last[s], out[s].y1, out[s].m1, out[s].d1);
+  }
 }
 // Two lines: "12 DAYS" / "TO HALLOWEEN", or on the day "HAPPY" / "HALLOWEEN!".
 static void holidayLines(int h, int days, char *l1, char *l2, size_t n) {
