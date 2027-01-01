@@ -17,6 +17,7 @@
 #include <Wire.h>
 #include <ArduinoJson.h>
 #include <algorithm>
+#include <vector>
 #include <esp32s3/rom/cache.h>
 #include <lwip/sockets.h>
 #include <JPEGDEC.h>
@@ -52,6 +53,9 @@ struct Settings {
   int hface[clk::HOLIDAY_SLOTS];   // the face for each holiday (-1: keep the chosen face)
   bool secs = true, moon = true;
   int clkOn = 5 * 60, clkOff = 22 * 60 + 30;   // shown from 5:00 to 22:30 (minutes after midnight)
+  int dayMode = 1, nightMode = 1;              // 1: day starts at sunrise, night at sunset (plus the offsets); 0: the times above
+  int dayOfs = 0, nightOfs = 0;                // minutes after (or before, negative) sunrise / sunset
+  float lat = NAN, lon = NAN;                  // the house (from Home Assistant), for sunrise and sunset
   int clkBri = 200;
   int night = 0;            // outside the clock's hours: 0 = screen off, 1 = the clock, dimmed
   int nightBri = 40;
@@ -66,6 +70,7 @@ struct Settings {
   bool haSea = true;        // the pressure sensor reads station pressure: correct it with HA's elevation          // entity ids: inside temp, outside temp, inside humidity, outside humidity, pressure
 } S;
 static Preferences prefs;
+static volatile bool locDirty = false;   // the house's location changed (from Home Assistant): save it
 // Home Assistant readings, in this order everywhere
 enum { HA_IN_T, HA_OUT_T, HA_IN_H, HA_OUT_H, HA_PRES, HA_N };
 static const char *const HA_KEYS[HA_N] = {"hain", "haout", "hainh", "haouth", "hapres"};
@@ -100,6 +105,9 @@ static void loadSettings() {
   S.moon = prefs.getBool("moon", true);
   S.clkOn = constrain(prefs.getInt("con", 5 * 60), 0, 1439);
   S.clkOff = constrain(prefs.getInt("coff", 22 * 60 + 30), 0, 1439);
+  S.dayMode = constrain(prefs.getInt("dmode", 1), 0, 1); S.nightMode = constrain(prefs.getInt("nmode", 1), 0, 1);
+  S.dayOfs = constrain(prefs.getInt("dofs", 0), -240, 240); S.nightOfs = constrain(prefs.getInt("nofs", 0), -240, 240);
+  S.lat = prefs.getFloat("lat", NAN); S.lon = prefs.getFloat("lon", NAN);
   S.clkBri = constrain(prefs.getInt("cbri", 200), 10, 255);
   S.night = constrain(prefs.getInt("night", 0), 0, 1);
   S.nightBri = constrain(prefs.getInt("nbri", 40), 5, 255);
@@ -163,6 +171,8 @@ static void saveSettings() {
   prefs.putBool("moon", S.moon);
   prefs.putInt("con", S.clkOn);
   prefs.putInt("coff", S.clkOff);
+  prefs.putInt("dmode", S.dayMode); prefs.putInt("nmode", S.nightMode); prefs.putInt("dofs", S.dayOfs); prefs.putInt("nofs", S.nightOfs);
+  if (!isnan(S.lat)) { prefs.putFloat("lat", S.lat); prefs.putFloat("lon", S.lon); }
   prefs.putInt("cbri", S.clkBri);
   prefs.putInt("night", S.night);
   prefs.putInt("nbri", S.nightBri);
@@ -839,13 +849,44 @@ static int parseHhmm(const String &s, int dflt) {
   int h = s.substring(0, c).toInt(), m = s.substring(c + 1).toInt();
   return (h >= 0 && h < 24 && m >= 0 && m < 60) ? h * 60 + m : dflt;
 }
+// Sunrise and sunset for a date at the house (NOAA's equations), as local minutes after midnight. false: unknown
+// (no location yet) or no sunrise/sunset that day (the poles).
+static bool sunTimes(int y, int m, int d, int &rise, int &set) {
+  if (isnan(S.lat) || isnan(S.lon)) return false;
+  static int cy = 0, cm = 0, cd = 0, cr = 0, cs = 0; static float clat = NAN, clon = NAN;
+  if (y == cy && m == cm && d == cd && S.lat == clat && S.lon == clon) { rise = cr; set = cs; return true; }   // once a day
+  static const int CUM[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+  int n = CUM[m - 1] + d + ((m > 2 && (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0))) ? 1 : 0);
+  double g = 2 * PI / 365.0 * (n - 1), eq = 229.18 * (0.000075 + 0.001868 * cos(g) - 0.032077 * sin(g) - 0.014615 * cos(2 * g) - 0.040849 * sin(2 * g));
+  double dec = 0.006918 - 0.399912 * cos(g) + 0.070257 * sin(g) - 0.006758 * cos(2 * g) + 0.000907 * sin(2 * g) - 0.002697 * cos(3 * g) + 0.00148 * sin(3 * g);
+  double la = S.lat * PI / 180, c = cos(90.833 * PI / 180) / (cos(la) * cos(dec)) - tan(la) * tan(dec);
+  if (c < -1 || c > 1) return false;
+  double ha = acos(c) * 180 / PI;
+  long y1 = y - (m <= 2), era = (y1 >= 0 ? y1 : y1 - 399) / 400, yoe = y1 - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  time_t midnightUtc = (time_t)(era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400;
+  auto local = [&](double utcMin) { time_t tt = midnightUtc + (time_t)lround(utcMin * 60); tm lt; localtime_r(&tt, &lt); return lt.tm_hour * 60 + lt.tm_min; };
+  rise = local(720 - 4 * (S.lon + ha) - eq);
+  set = local(720 - 4 * (S.lon - ha) - eq);
+  cy = y; cm = m; cd = d; cr = rise; cs = set; clat = S.lat; clon = S.lon;
+  return true;
+}
+// Today's day start and night start (minutes after midnight): sunrise / sunset plus the offsets, or the set times.
+static void dayHours(const tm &t, int &on, int &off) {
+  on = S.clkOn; off = S.clkOff;
+  int rise, set;
+  if ((S.dayMode || S.nightMode) && sunTimes(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, rise, set)) {
+    if (S.dayMode) on = ((rise + S.dayOfs) % 1440 + 1440) % 1440;
+    if (S.nightMode) off = ((set + S.nightOfs) % 1440 + 1440) % 1440;
+  }
+}
 static bool inSchedule() {
   time_t now = time(nullptr);
   tm t;
   localtime_r(&now, &t);
-  int m = t.tm_hour * 60 + t.tm_min;
-  if (S.clkOn == S.clkOff) return true;                                   // same time: all day
-  return S.clkOn < S.clkOff ? (m >= S.clkOn && m < S.clkOff) : (m >= S.clkOn || m < S.clkOff);
+  int m = t.tm_hour * 60 + t.tm_min, on, off;
+  dayHours(t, on, off);
+  if (on == off) return true;                                              // same time: all day
+  return on < off ? (m >= on && m < off) : (m >= on || m < off);
 }
 static bool clockWanted() {
   if (S.mode == 0 || !timeOk()) return false;
@@ -1488,6 +1529,20 @@ static void haTask(void *) {
     else
       for (int i = 0; i < HA_N; i++)
         if (ent[i].length()) ok[i] = haFetch(base, token, ent[i], i, val[i], err, i == HA_PRES ? &hpa : nullptr);
+    // the house's location from Home Assistant (once a day), for sunrise and sunset
+    static uint32_t locAt = 0;
+    if (token.length() && (isnan(S.lat) || !locAt || millis() - locAt > 86400000)) {
+      String body, e2;
+      if (haGet(base, token, "/api/config", body, e2)) {
+        JsonDocument f, doc;
+        f["latitude"] = true; f["longitude"] = true;
+        if (deserializeJson(doc, body, DeserializationOption::Filter(f)) == DeserializationError::Ok && doc["latitude"].is<float>() && doc["longitude"].is<float>()) {
+          float la = doc["latitude"].as<float>(), lo = doc["longitude"].as<float>();
+          locAt = millis();
+          if (la != S.lat || lo != S.lon) { S.lat = la; S.lon = lo; locDirty = true; }   // (saved by the main loop)
+        }
+      }
+    }
     // Home Assistant's elevation (once an hour), to turn a station's pressure into sea-level pressure
     static uint32_t elevAt = 0;
     if (token.length() && S.haSea && ent[HA_PRES].length() && (isnan(haElevM) || millis() - elevAt > 3600000)) {
@@ -1884,6 +1939,30 @@ static String nowText() {
 }
 
 // Settings page: the holidays in date order, the days each one's face is up, and a face picker for each.
+// Settings page: when day and night start (at sunrise / sunset with an offset, or at a set time)
+static String dayNightForm() {
+  auto row = [](const char *label, const char *mn, int mode, const char *sunWord, const char *on, const char *ofn, int ofs, const char *tn, int tmin) {
+    return String("<label>") + label + "<select name=" + mn + "><option value=1" + (mode ? " selected" : "") + ">At " + sunWord + "</option>"
+           "<option value=0" + (mode ? "" : " selected") + ">At a set time</option></select></label>"
+           "<label>Minutes after " + sunWord + " (before: negative)<input type=number min=-240 max=240 step=5 name=" + ofn + " value=" + String(ofs) + "></label>"
+           "<label>The set time<input type=time name=" + tn + " value=" + hhmm(tmin) + "></label>";
+  };
+  String h = row("Day starts", "dmode", S.dayMode, "sunrise", "", "dofs", S.dayOfs, "con", S.clkOn)
+           + row("Night starts", "nmode", S.nightMode, "sunset", "", "nofs", S.nightOfs, "coff", S.clkOff);
+  time_t now = time(nullptr);
+  tm t;
+  localtime_r(&now, &t);
+  int rise, set, on, off;
+  if (t.tm_year < 120) h += "<p class=note>Today's times show once the clock has the time.</p>";
+  else if ((S.dayMode || S.nightMode) && !sunTimes(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, rise, set))
+    h += "<p class=note>Sunrise and sunset need the house's location, which comes from Home Assistant (set its address and token below). Until then: the set times.</p>";
+  else {
+    dayHours(t, on, off);
+    h += "<p class=note>Today: day from " + hhmm(on) + " to " + hhmm(off) + (S.dayMode || S.nightMode ? " (sunrise " + hhmm(rise) + ", sunset " + hhmm(set) + ")" : "") + ".</p>";
+  }
+  return h;
+}
+
 static String holidayList() {
   time_t now = time(nullptr);
   tm t;
@@ -1922,7 +2001,37 @@ static String holidayList() {
       h += "<option value=" + String(n) + (dd == n ? " selected>" : ">") + clk::holidayLengthName(n) + "</option>";
     h += "</select></div></div>";
   }
-  return h + "</div>";
+  h += "</div>";
+  // the next 12 months at a glance: each stretch of days, its holiday and the face (what the clock will show)
+  struct Run { int y0, m0, d0, y1, m1, d1, slot; };
+  std::vector<Run> runs;
+  tm day = t;
+  day.tm_hour = 12; day.tm_min = day.tm_sec = 0; day.tm_isdst = -1;
+  for (int n = 0; n < 366; n++) {
+    tm d = day;
+    d.tm_mday += n;
+    mktime(&d);                                        // (normalises the date)
+    int y = d.tm_year + 1900, m = d.tm_mon + 1, dd = d.tm_mday, sl = clk::holidayOn(y, m, dd);
+    if (!runs.empty() && runs.back().slot == sl) { Run &r = runs.back(); r.y1 = y; r.m1 = m; r.d1 = dd; }
+    else runs.push_back({y, m, dd, y, m, dd, sl});
+    if ((n & 31) == 31) yield();
+  }
+  h += "<style>.yr{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.yr td,.yr th{text-align:left;padding:5px 6px;"
+       "border-bottom:1px solid #2a3340;vertical-align:top}.yr th{font-size:12px;opacity:.7;font-weight:600}.yr tr.hd td{font-weight:600}"
+       ".yr td:first-child{white-space:nowrap}</style><h3 style='margin:16px 0 2px'>The next 12 months</h3>";
+  if (!S.autoFace) h += "<p class=note>Holiday faces are switched off (above), so the clock keeps your face all year: " + String(clk::faceName(S.face)) + ".</p>";
+  h += "<table class=yr><tr><th>Dates</th><th>Holiday</th><th>Face</th></tr>";
+  for (const Run &r : runs) {
+    char when[48];
+    if (r.y0 == r.y1 && r.m0 == r.m1 && r.d0 == r.d1) snprintf(when, sizeof when, "%s %d, %d", MON[r.m0], r.d0, r.y0);
+    else if (r.y0 != r.y1) snprintf(when, sizeof when, "%s %d, %d - %s %d, %d", MON[r.m0], r.d0, r.y0, MON[r.m1], r.d1, r.y1);
+    else snprintf(when, sizeof when, "%s %d - %s %d, %d", MON[r.m0], r.d0, MON[r.m1], r.d1, r.y1);
+    bool hol = r.slot >= 0 && S.autoFace;
+    int f = hol && S.hface[r.slot] >= 0 ? S.hface[r.slot] : S.face;
+    h += String("<tr") + (hol ? " class=hd" : "") + "><td>" + when + "</td><td>" + (r.slot >= 0 ? clk::holidayName(r.slot) : "\u2014") + "</td><td>"
+         + clk::faceName(f) + (hol && S.hface[r.slot] >= 0 ? "" : " <span class=note>(your face)</span>") + "</td></tr>";
+  }
+  return h + "</table>";
 }
 
 static void fillClock(JsonObject c) {
@@ -1971,6 +2080,9 @@ static void fillClock(JsonObject c) {
   c["timeSet"] = timeOk();
   c["on"] = hhmm(S.clkOn);
   c["off"] = hhmm(S.clkOff);
+  c["dayStart"] = S.dayMode ? "sunrise" : "time"; c["nightStart"] = S.nightMode ? "sunset" : "time"; c["dayOffset"] = S.dayOfs; c["nightOffset"] = S.nightOfs;
+  { time_t nw = time(nullptr); tm tt; localtime_r(&nw, &tt); int a, b; dayHours(tt, a, b); c["todayOn"] = hhmm(a); c["todayOff"] = hhmm(b);
+    int r, st; if (sunTimes(tt.tm_year + 1900, tt.tm_mon + 1, tt.tm_mday, r, st)) { c["sunrise"] = hhmm(r); c["sunset"] = hhmm(st); } }
   c["inHours"] = timeOk() && inSchedule();
   c["seconds"] = S.secs;
   c["bri"] = S.clkBri;
@@ -2205,8 +2317,7 @@ static void handleRoot() {
   }
   h += "<label><input type=checkbox name=secs " + String(S.secs ? "checked" : "") + "> Second hand</label>"
        "<label><input type=checkbox name=moon " + String(S.moon ? "checked" : "") + "> Moon phase</label>"
-       "<label>Day starts at<input type=time name=con value=" + hhmm(S.clkOn) + "></label>"
-       "<label>Night starts at<input type=time name=coff value=" + hhmm(S.clkOff) + "></label>"
+       + dayNightForm() + "
        "<label>Time zone<select name=tz>";
   bool tzKnown = false;
   for (auto &z : TZS) {
@@ -2322,6 +2433,10 @@ static void handleSettings() {
     S.moon = web.hasArg("moon");
     S.clkOn = parseHhmm(web.arg("con"), S.clkOn);
     S.clkOff = parseHhmm(web.arg("coff"), S.clkOff);
+    if (web.hasArg("dmode")) S.dayMode = constrain(web.arg("dmode").toInt(), 0, 1);
+    if (web.hasArg("nmode")) S.nightMode = constrain(web.arg("nmode").toInt(), 0, 1);
+    if (web.hasArg("dofs")) S.dayOfs = constrain(web.arg("dofs").toInt(), -240, 240);
+    if (web.hasArg("nofs")) S.nightOfs = constrain(web.arg("nofs").toInt(), -240, 240);
     if (web.hasArg("cbri")) S.clkBri = constrain(web.arg("cbri").toInt(), 10, 255);
     if (web.hasArg("night")) S.night = constrain(web.arg("night").toInt(), 0, 1);
     if (web.hasArg("chime")) S.chimes = constrain(web.arg("chime").toInt(), 0, 2);
@@ -2683,6 +2798,7 @@ void setup() {
 }
 
 void loop() {
+  if (locDirty) { locDirty = false; prefs.putFloat("lat", S.lat); prefs.putFloat("lon", S.lon); }
   if (updating) { web.handleClient(); delay(1); return; }   // firmware update: nothing else happens
   improv::loop();
   drawStreamPhoto();
