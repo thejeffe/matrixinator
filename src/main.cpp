@@ -2317,7 +2317,7 @@ static void handleRoot() {
   }
   h += "<label><input type=checkbox name=secs " + String(S.secs ? "checked" : "") + "> Second hand</label>"
        "<label><input type=checkbox name=moon " + String(S.moon ? "checked" : "") + "> Moon phase</label>"
-       + dayNightForm() + "
+       + dayNightForm() +
        "<label>Time zone<select name=tz>";
   bool tzKnown = false;
   for (auto &z : TZS) {
