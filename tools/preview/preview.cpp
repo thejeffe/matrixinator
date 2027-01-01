@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
       if (v == 1 && clk::holidayOf(f) == 8) { d.month = 11; d.mday = 18; d.daysToXmas = 37; }
       if (clk::holidayOf(f) == 6) { d.moonPhase = 0.5f; strcpy(d.out, "52"); }   // Halloween: a full moon
       if (v == 0 && clk::holidayOf(f) && clk::holidayOf(f) != 8) {   // a few weeks before each holiday
-        static const int md[8][2] = {{12, 9}, {1, 30}, {3, 2}, {3, 20}, {6, 20}, {10, 12}, {11, 6}, {12, 9}};
+        static const int md[9][2] = {{12, 9}, {1, 30}, {3, 2}, {3, 20}, {6, 20}, {10, 12}, {11, 6}, {12, 9}, {1, 20}};
         int h = clk::holidayOf(f) - 1;
         d.month = md[h][0]; d.mday = md[h][1];
       }

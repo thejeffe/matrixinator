@@ -10,7 +10,7 @@
 namespace clk {
 
 static const int W = 480, H = 480;
-static const int FACE_COUNT = 18;
+static const int FACE_COUNT = 19;
 
 const char *faceName(int face);          // Gatsby, Skyline, Ivory, Midnight, Grandfather, New Year, Valentine's,
                                          // St. Patrick's, Easter, July 4th, Halloween, Thanksgiving, Christmas,
@@ -20,10 +20,10 @@ int holidayOf(int face);                 // which holiday a face is for (1..8, 0
 // The holiday face for a date when faces switch by themselves (-1: none, keep the chosen face), with the default faces.
 int holidayFaceOn(int year, int month, int mday);
 // The same by holiday, so each can have its own face and length: Valentine's, St. Patrick's, Easter, July 4th,
-// Halloween, Thanksgiving, Christmas, 12 Days, New Year, Advent. Each runs up to its day (Christmas and Advent to
+// Halloween, Thanksgiving, Christmas, 12 Days, New Year, Advent, Lunar New Year (Tet). Each runs up to its day (Christmas and Advent to
 // Christmas Eve, 12 Days to Jan 5) for its length. Overlaps: one inside another wins; otherwise the one whose day
 // comes first, and the next starts the day after it.
-static const int HOLIDAY_SLOTS = 10;
+static const int HOLIDAY_SLOTS = 11;
 // How long a holiday's face shows: HL_OWN just its own days (Advent Dec 1-24, 12 Days Dec 25 - Jan 5, New Year's
 // Eve and Day, the others the day itself), HL_AFTER from the day after the holiday before, HL_WEEKS + 1..3 weeks
 // before the day, HL_MONTHS + 1..3 months before.

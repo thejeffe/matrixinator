@@ -15,8 +15,9 @@ static const float CX = W / 2.0f, CY = H / 2.0f;
 // The faces, in the order the settings page lists them.
 enum { F_GATSBY, F_SKYLINE, F_IVORY, F_MIDNIGHT, F_GRANDFATHER,
        F_NEWYEAR, F_VALENTINE, F_PATRICK, F_EASTER, F_JULY4, F_HALLOWEEN, F_THANKS, F_CHRISTMAS, F_ADVENT, F_TWELVE,
-       F_LED, F_NIXIE, F_FLIP };
-static_assert(F_FLIP + 1 == FACE_COUNT, "clock.h FACE_COUNT");
+       F_LED, F_NIXIE, F_FLIP,
+       F_TET };   // (added after the digital faces so saved face numbers keep their meaning; listed with the holidays)
+static_assert(F_TET + 1 == FACE_COUNT, "clock.h FACE_COUNT");
 static void (*yieldFn)() = nullptr;
 void setYield(void (*fn)()) { yieldFn = fn; }
 static const float PI2 = 6.28318531f;
@@ -414,6 +415,9 @@ static const Theme THEMES[FACE_COUNT] = {
     {{116, 236, 214}, {60, 140, 130}, {0, 0, 0}, {0, 0, 0}, {160, 255, 236}, {10, 34, 32}, {}, {}, {}, {}, {}},
     {{255, 164, 96}, {170, 110, 70}, {0, 0, 0}, {0, 0, 0}, {255, 190, 120}, {50, 32, 24}, {}, {}, {}, {}, {}},
     {{206, 206, 200}, {130, 130, 130}, {0, 0, 0}, {0, 0, 0}, {236, 232, 216}, {50, 50, 54}, {}, {}, {}, {}, {}},
+    // Lunar New Year (Tet): lucky red and gold, apricot blossoms
+    {{250, 214, 110}, {255, 206, 160}, {74, 6, 10}, {232, 184, 84}, {252, 242, 214}, {64, 14, 14},
+     {250, 214, 110}, {96, 26, 8}, {255, 240, 200}, {250, 214, 110}, {130, 20, 20}},
 };
 
 static const C3 GOLD = {212, 172, 84}, SILVER = {196, 202, 214}, BRASS = {196, 156, 72};
@@ -578,6 +582,16 @@ static void background(uint16_t *buf, int face) {
           c = mix(c, {3, 3, 3}, clamp01(r - 238 + 0.5f));
           break;
         }
+        case F_TET: {  // Lunar New Year (Tet): lucky red, faint gold rays, a gold bezel
+          float t = r / 222;
+          c = mix({200, 30, 34}, {100, 8, 12}, t * t);
+          c = mix(c, mix(c, {255, 200, 90}, 0.14f), wedge(a, r, 48) * clamp01((r - 30) / 50));
+          c = mix(c, GOLD, band(r, 218.5f, 221.5f));
+          c = mix(c, {50, 4, 6}, band(r, 221.5f, 226));
+          if (r > 225 && r < 239) c = mix(c, metal(GOLD, r, 226, 238, a), band(r, 226, 238));
+          c = mix(c, {3, 3, 3}, clamp01(r - 238 + 0.5f));
+          break;
+        }
         case F_VALENTINE: {  // Valentine's: deep red, soft pink rays, rose gold
           float t = r / 222;
           c = mix({190, 32, 64}, {90, 8, 32}, t * t);
@@ -719,7 +733,7 @@ static void xmasLines(int days, char *l1, char *l2, size_t n) {
 }
 
 // ---------- holidays: the dates, the countdown window and the decorations ----------
-enum { H_NONE, H_NEWYEAR, H_VALENTINE, H_PATRICK, H_EASTER, H_JULY4, H_HALLOWEEN, H_THANKS, H_XMAS };
+enum { H_NONE, H_NEWYEAR, H_VALENTINE, H_PATRICK, H_EASTER, H_JULY4, H_HALLOWEEN, H_THANKS, H_XMAS, H_TET };
 int holidayOf(int f) {
   switch (f) {
     case F_NEWYEAR: return H_NEWYEAR;
@@ -730,6 +744,7 @@ int holidayOf(int f) {
     case F_HALLOWEEN: return H_HALLOWEEN;
     case F_THANKS: return H_THANKS;
     case F_CHRISTMAS: case F_ADVENT: case F_TWELVE: return H_XMAS;
+    case F_TET: return H_TET;
     default: return H_NONE;
   }
 }
@@ -752,6 +767,14 @@ static void holidayDate(int h, int y, int &m, int &d) {
       break;
     }
     case H_JULY4: m = 7; d = 4; break;
+    case H_TET: {                                      // Lunar New Year (Tet), the first day: from a table (lunisolar)
+      static const unsigned char T[][2] = {{2, 17}, {2, 6}, {1, 26}, {2, 13}, {2, 3}, {1, 23}, {2, 11}, {1, 31}, {2, 19}, {2, 8},
+                                           {1, 28}, {2, 15}, {2, 4}, {1, 24}, {2, 12}, {2, 1}, {1, 22}, {2, 10}, {1, 30}, {2, 17}};   // 2026..2045
+      int i = y - 2026;
+      if (i < 0) i = 0; else if (i > 19) i = 19;
+      m = T[i][0]; d = T[i][1];
+      break;
+    }
     case H_HALLOWEEN: m = 10; d = 31; break;
     case H_THANKS: {                                   // the fourth Thursday in November
       int w = (int)((dayNumber(y, 11, 1) % 7 + 11) % 7);   // 0 = Sunday (1970-01-01 was a Thursday)
@@ -787,24 +810,25 @@ static void civil(long z, int &y, int &m, int &d) {   // dayNumber() back to a d
 // Advent on Christmas Eve, the 12 Days on Jan 5) and lasts its length in days, or starts the day after the holiday
 // before. Overlaps: one inside another wins (Advent in Christmas, New Year in the 12 Days); otherwise the one whose day
 // comes first keeps the screen and the next starts the day after it.
-enum { S_VALENTINE, S_PATRICK, S_EASTER, S_JULY4, S_HALLOWEEN, S_THANKS, S_XMAS, S_TWELVE, S_NEWYEAR, S_ADVENT };
-static_assert(S_ADVENT + 1 == HOLIDAY_SLOTS, "clock.h HOLIDAY_SLOTS");
+enum { S_VALENTINE, S_PATRICK, S_EASTER, S_JULY4, S_HALLOWEEN, S_THANKS, S_XMAS, S_TWELVE, S_NEWYEAR, S_ADVENT, S_TET };
+static_assert(S_TET + 1 == HOLIDAY_SLOTS, "clock.h HOLIDAY_SLOTS");
 const char *holidayName(int s) {
   static const char *n[HOLIDAY_SLOTS] = {"Valentine's Day", "St. Patrick's Day", "Easter", "July 4th", "Halloween",
-                                         "Thanksgiving", "Christmas", "12 Days of Christmas", "New Year", "Advent"};
+                                         "Thanksgiving", "Christmas", "12 Days of Christmas", "New Year", "Advent",
+                                         "Lunar New Year (Tet)"};
   return s >= 0 && s < HOLIDAY_SLOTS ? n[s] : "";
 }
 int holidayDefaultFace(int s) {
   static const int f[HOLIDAY_SLOTS] = {F_VALENTINE, F_PATRICK, F_EASTER, F_JULY4, F_HALLOWEEN, F_THANKS, F_CHRISTMAS,
-                                       F_TWELVE, F_NEWYEAR, F_ADVENT};
+                                       F_TWELVE, F_NEWYEAR, F_ADVENT, F_TET};
   return s >= 0 && s < HOLIDAY_SLOTS ? f[s] : -1;
 }
 // How long each shows (clock.h HL_*): just its own days, weeks or months before it, or right after the one before.
 static const int HL_DEFAULT[HOLIDAY_SLOTS] = {HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2,
-                                              HL_WEEKS + 2, HL_AFTER, HL_OWN, HL_OWN, HL_OWN};
+                                              HL_WEEKS + 2, HL_AFTER, HL_OWN, HL_OWN, HL_OWN, HL_AFTER};   // Tet: right after the 12 Days
 int holidayDefaultDays(int s) { return s >= 0 && s < HOLIDAY_SLOTS ? HL_DEFAULT[s] : HL_WEEKS + 2; }
 static int holDays[HOLIDAY_SLOTS] = {HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2, HL_WEEKS + 2,
-                                     HL_WEEKS + 2, HL_AFTER, HL_OWN, HL_OWN, HL_OWN};
+                                     HL_WEEKS + 2, HL_AFTER, HL_OWN, HL_OWN, HL_OWN, HL_AFTER};
 static bool validLength(int v) {
   return v == HL_OWN || v == HL_AFTER || (v > HL_WEEKS && v <= HL_WEEKS + 3) || (v > HL_MONTHS && v <= HL_MONTHS + 3);
 }
@@ -831,6 +855,7 @@ static long holidayEnd(int s, int y) {                 // the last day of holida
     case S_THANKS: holidayDate(H_THANKS, y, m, d); break;
     case S_TWELVE: return dayNumber(y + 1, 1, 5);
     case S_NEWYEAR: return dayNumber(y + 1, 1, 1);
+    case S_TET: holidayDate(H_TET, y, m, d); break;
     default: break;                                    // Christmas, Advent: Christmas Eve
   }
   return dayNumber(y, m, d);
@@ -902,9 +927,9 @@ void holidaySpans(int year, int month, int mday, HolidaySpan out[HOLIDAY_SLOTS])
 // Two lines: "12 DAYS" / "TO HALLOWEEN", or on the day "HAPPY" / "HALLOWEEN!".
 static void holidayLines(int h, int days, char *l1, char *l2, size_t n) {
   static const char *to[] = {"", "TO NEW YEAR", "TO VALENTINE'S", "TO ST. PATRICK'S", "TO EASTER", "TO JULY 4TH",
-                             "TO HALLOWEEN", "TO THANKSGIVING", "TO CHRISTMAS"};
+                             "TO HALLOWEEN", "TO THANKSGIVING", "TO CHRISTMAS", "TO TET"};
   static const char *day[] = {"", "NEW YEAR!", "VALENTINE'S DAY", "ST. PATRICK'S DAY", "EASTER!", "4TH OF JULY!",
-                              "HALLOWEEN!", "THANKSGIVING!", "CHRISTMAS!"};
+                              "HALLOWEEN!", "THANKSGIVING!", "CHRISTMAS!", "TET!"};
   if (days == 0) { snprintf(l1, n, h == H_XMAS ? "MERRY" : "HAPPY"); snprintf(l2, n, "%s", day[h]); }
   else if (days == 1) { snprintf(l1, n, "1 DAY"); snprintf(l2, n, "%s", to[h]); }
   else { snprintf(l1, n, "%d DAYS", days); snprintf(l2, n, "%s", to[h]); }
@@ -941,6 +966,11 @@ static void heart(Shape &sh, const Frame &f) {
   float x[4] = {f.X(-1.02f, -0.12f), f.X(0, -0.2f), f.X(1.02f, -0.12f), f.X(0, 1.0f)};
   float y[4] = {f.Y(-1.02f, -0.12f), f.Y(0, -0.2f), f.Y(1.02f, -0.12f), f.Y(0, 1.0f)};
   sh.poly(x, y, 4);
+}
+// An apricot blossom (hoa mai, the flower of Tet): five round petals (into p) and the centre (into c), radius ~1 unit.
+static void mai(Shape &p, Shape &c, const Frame &f) {
+  for (int i = 0; i < 5; i++) { float a = i * PI2 / 5; p.disc(f.X(0.55f * sinf(a), -0.55f * cosf(a)), f.Y(0.55f * sinf(a), -0.55f * cosf(a)), 0.48f * f.k); }
+  c.disc(f.x, f.y, 0.26f * f.k);
 }
 // A five-pointed star, radius 1 unit, a point up.
 static void star(Shape &sh, const Frame &f) {
@@ -1132,6 +1162,26 @@ static void holidayMarkers(uint16_t *buf, int face) {
         fill(buf, s, {246, 214, 120});
       }
       quarterNumerals(buf, {244, 212, 124}, {}, 0);
+      break;
+    }
+    case F_TET: {
+      int n = scatter(xs, ys, 9, 14, 2027);
+      for (int i = 0; i < n; i++) {                        // faint big apricot blossoms (hoa mai)
+        Shape p;
+        mai(p, p, Frame(xs[i], ys[i], i * 0.7f, 13 + i % 3 * 4));
+        fill(buf, p, {255, 214, 90}, 0.14f);
+      }
+      minuteDots(buf, mul(GOLD, 0.95f));
+      for (int h = 0; h < 12; h++) {                       // a gold blossom at each hour
+        if (h % 3 == 0) continue;
+        Shape p, c;
+        mai(p, c, Frame(px(h * H12, 194), py(h * H12, 194), h * 0.5f, 10));
+        fill(buf, p, {0, 0, 0}, 0.45f, 0, 4, 2, 3);
+        fill(buf, p, {120, 70, 10}, 1, 1);
+        fill(buf, p, {255, 208, 70});
+        fill(buf, c, {214, 96, 30});
+      }
+      quarterNumerals(buf, {250, 214, 110}, {70, 8, 8}, 1.2f);
       break;
     }
     case F_VALENTINE: {
@@ -2066,7 +2116,7 @@ static void markers(uint16_t *buf, int face, bool moon) {
     }
     case F_ADVENT:    // Advent: drawn by advent()
       break;
-    case F_NEWYEAR: case F_VALENTINE: case F_PATRICK: case F_EASTER: case F_JULY4: case F_HALLOWEEN: case F_THANKS:
+    case F_NEWYEAR: case F_VALENTINE: case F_PATRICK: case F_EASTER: case F_JULY4: case F_HALLOWEEN: case F_THANKS: case F_TET:
       holidayMarkers(buf, face);
       break;
     case 3:
@@ -2472,8 +2522,9 @@ void renderExtras(uint16_t *buf, const Dial &d) {
 static void handShapes(int face, int which, float a, Shape &out) {   // which: 0 hour, 1 minute, 2 second
   HandBuilder h(a);
   switch (face) {
-    case 0:  // Gatsby (and New Year): lances with a diamond
+    case 0:  // Gatsby (and New Year, Tet): lances with a diamond
     case F_NEWYEAR:
+    case F_TET:
       if (which == 0) { h.poly({-24, -6, 84, -4.5f, 84, 4.5f, -24, 6}); h.poly({78, 0, 106, -13, 138, 0, 106, 13}); h.disc(-24, 7); }
       else if (which == 1) { h.poly({-30, -5, 168, -3, 168, 3, -30, 5}); h.poly({160, 0, 180, -7.5f, 208, 0, 180, 7.5f}); h.disc(-30, 6); }
       else { h.line(-44, 202, 1.3f); h.disc(-32, 6); }
@@ -2617,9 +2668,10 @@ bool faceHasSeconds(int f) { return f != F_ADVENT && f != F_TWELVE; }
 const char *faceName(int f) {
   static const char *n[FACE_COUNT] = {"Gatsby", "Skyline", "Ivory", "Midnight", "Grandfather",
                                       "New Year", "Valentine's", "St. Patrick's", "Easter", "July 4th", "Halloween",
-                                      "Thanksgiving", "Christmas", "Advent", "12 Days", "Digital", "Nixie", "Flip"};
+                                      "Thanksgiving", "Christmas", "Advent", "12 Days", "Digital", "Nixie", "Flip",
+                                      "Lunar New Year"};
   return f >= 0 && f < FACE_COUNT ? n[f] : n[0];
 }
-const char *faceGroup(int f) { return f < F_NEWYEAR ? "Classic" : f < F_LED ? "Holidays" : "Digital"; }
+const char *faceGroup(int f) { return f < F_NEWYEAR ? "Classic" : f < F_LED || f == F_TET ? "Holidays" : "Digital"; }
 
 }  // namespace clk

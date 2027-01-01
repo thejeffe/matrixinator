@@ -19,7 +19,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 src = os.path.join(here, "..", "..", "src")
 names = ["Gatsby", "Skyline", "Ivory", "Midnight", "Grandfather", "New Year", "Valentine's", "St. Patrick's",
          "Easter", "July 4th", "Halloween", "Thanksgiving", "Christmas", "Advent", "12 Days",
-         "Digital", "Nixie", "Flip"]   # clock.cpp's face order
+         "Digital", "Nixie", "Flip", "Lunar New Year"]   # clock.cpp's face order
 DIGITAL = range(15, 18)
 GRAY = 128
 
