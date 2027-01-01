@@ -16,6 +16,7 @@ const char *faceName(int face);          // Gatsby, Skyline, Ivory, Midnight, Gr
                                          // St. Patrick's, Easter, July 4th, Halloween, Thanksgiving, Christmas,
                                          // Advent, 12 Days, Digital, Nixie, Flip
 const char *faceGroup(int face);         // "Classic", "Holidays" or "Digital" (for the settings page's list)
+int faceAt(int i);                       // the face listed i-th in the menus (grouped; Lunar New Year with the holidays)
 int holidayOf(int face);                 // which holiday a face is for (1..8, 0 = none): the countdown
 // The holiday face for a date when faces switch by themselves (-1: none, keep the chosen face), with the default faces.
 int holidayFaceOn(int year, int month, int mday);

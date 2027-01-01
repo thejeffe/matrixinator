@@ -2672,6 +2672,13 @@ const char *faceName(int f) {
                                       "Lunar New Year"};
   return f >= 0 && f < FACE_COUNT ? n[f] : n[0];
 }
+// The faces in the order menus list them (by group; Lunar New Year with the holidays, after the 12 Days)
+int faceAt(int i) {
+  static const int order[FACE_COUNT] = {F_GATSBY, F_SKYLINE, F_IVORY, F_MIDNIGHT, F_GRANDFATHER,
+                                        F_NEWYEAR, F_VALENTINE, F_PATRICK, F_EASTER, F_JULY4, F_HALLOWEEN, F_THANKS, F_CHRISTMAS,
+                                        F_ADVENT, F_TWELVE, F_TET, F_LED, F_NIXIE, F_FLIP};
+  return i >= 0 && i < FACE_COUNT ? order[i] : 0;
+}
 const char *faceGroup(int f) { return f < F_NEWYEAR ? "Classic" : f < F_LED || f == F_TET ? "Holidays" : "Digital"; }
 
 }  // namespace clk

@@ -1908,9 +1908,10 @@ static String holidayList() {
     h += "<div><b>" + String(clk::holidayName(i)) + "</b> <span class=note>" + when + "</span><div class=hs>"
          "<select name=hf" + String(i) + " aria-label='Face for " + clk::holidayName(i) + "'>";
     h += "<option value=-1" + String(S.hface[i] < 0 ? " selected" : "") + ">Your face (no change)</option>";
-    for (int f = 0; f < clk::FACE_COUNT; f++) {
-      if (!f || strcmp(clk::faceGroup(f), clk::faceGroup(f - 1)))
-        h += String(f ? "</optgroup>" : "") + "<optgroup label=\"" + clk::faceGroup(f) + "\">";
+    for (int k = 0; k < clk::FACE_COUNT; k++) {
+      int f = clk::faceAt(k);
+      if (!k || strcmp(clk::faceGroup(f), clk::faceGroup(clk::faceAt(k - 1))))
+        h += String(k ? "</optgroup>" : "") + "<optgroup label=\"" + clk::faceGroup(f) + "\">";
       h += "<option value=" + String(f) + (S.hface[i] == f ? " selected>" : ">") + clk::faceName(f) + "</option>";
     }
     h += "</optgroup></select><select name=hl" + String(i) + " aria-label='How long for " + clk::holidayName(i) + "'>";
@@ -2127,9 +2128,10 @@ static void handleRoot() {
   h += "</select></label><p class=note>Auto: dark when Signinator sends nothing. Auto (with clock): the clock "
        "instead, during the hours below. Clock only: always the clock in those hours, pictures ignored.</p>"
        "<label>Face<select name=face onchange=\"pv.style.opacity=.35;pv.src='/api/clock.jpg?v='+PV+'&face='+this.value\">";
-  for (int f = 0; f < clk::FACE_COUNT; f++) {          // grouped: Classic, Holidays, Digital
-    if (!f || strcmp(clk::faceGroup(f), clk::faceGroup(f - 1)))
-      h += String(f ? "</optgroup>" : "") + "<optgroup label=\"" + clk::faceGroup(f) + "\">";
+  for (int k = 0; k < clk::FACE_COUNT; k++) {          // grouped: Classic, Holidays, Digital (in menu order)
+    int f = clk::faceAt(k);
+    if (!k || strcmp(clk::faceGroup(f), clk::faceGroup(clk::faceAt(k - 1))))
+      h += String(k ? "</optgroup>" : "") + "<optgroup label=\"" + clk::faceGroup(f) + "\">";
     h += "<option value=" + String(f) + (S.face == f ? " selected>" : ">") + clk::faceName(f) + "</option>";
   }
   h += "</optgroup></select></label>"
